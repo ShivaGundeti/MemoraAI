@@ -4,7 +4,8 @@ import database
 from models import NoteCreate
 from bson import ObjectId
 from bson.errors import InvalidId
-from services import chunk_text, store_chunks_in_chroma,query_chroma
+from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer
+
 
 app = FastAPI()
 
@@ -86,4 +87,20 @@ async def search_documents(query: str):
         "query": query,
         "results": results["documents"][0],
         "metadatas": results["metadatas"][0]
+    }
+
+@app.get("/api/ask/")
+async def ask_ai(question: str):
+    # 1. Retrieve the top 3 relevant chunks from ChromaDB
+    chroma_results = query_chroma(query_text=question, n_results=3)
+    relevant_chunks = chroma_results["documents"][0]
+    
+    # 2. Ask Gemini (via OpenRouter) to answer using those chunks
+    ai_answer = await generate_rag_answer(query=question, context_chunks=relevant_chunks)
+    
+    # 3. Return the AI answer + the sources it used
+    return {
+        "question": question,
+        "answer": ai_answer,
+        "sources": chroma_results["metadatas"][0]
     }
