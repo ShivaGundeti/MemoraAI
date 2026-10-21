@@ -4,6 +4,8 @@ import database
 from models import NoteCreate
 from bson import ObjectId
 from bson.errors import InvalidId
+from services import chunk_text, store_chunks_in_chroma,query_chroma
+
 app = FastAPI()
 
 @app.on_event("startup")
@@ -72,5 +74,16 @@ async def upload_document(file:UploadFile = File()):
     for page in pdf_document:
         extracted_text += page.get_text()
     note_dict = {"title": file.filename,"content":extracted_text,"userid":"user_123"}
-    await database.db.notes.insert_one(note_dict)
+    result = await database.db.notes.insert_one(note_dict)
+    chunks = chunk_text(extracted_text)
+    store_chunks_in_chroma(chunks=chunks,filename=file.filename,doc_id=str(result.inserted_id))
     return {"success":"Uploaded File Successfully"}
+
+@app.get("/api/search/")
+async def search_documents(query: str):
+    results = query_chroma(query_text=query, n_results=3)
+    return {
+        "query": query,
+        "results": results["documents"][0],
+        "metadatas": results["metadatas"][0]
+    }
