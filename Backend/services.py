@@ -1,5 +1,13 @@
-import chromadb
 
+import jwt
+
+import bcrypt
+import chromadb
+from datetime import datetime, timedelta, timezone
+import os
+import httpx
+from dotenv import load_dotenv
+from fastapi import HTTPException, Request
 chroma_client = chromadb.PersistentClient(path="./chroma_data")
 
 document_collection = chroma_client.get_or_create_collection(name="documents")
@@ -15,31 +23,29 @@ def chunk_text(text:str,chunk_size: int = 500,chunk_overlap: int = 50) -> list[s
         start += chunk_size - chunk_overlap
     return chunks
 
-def store_chunks_in_chroma(chunks: list[str], filename: str, doc_id: str):
+def store_chunks_in_chroma(chunks: list[str], filename: str, doc_id: str,user_id:str):
    
     if not chunks:
         return
     ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
-    metadatas = [{"filename": filename, "doc_id": doc_id, "chunk_index": i} for i in range(len(chunks))]
+    metadatas = [{"filename": filename, "doc_id": doc_id, "chunk_index": i,"user_id":user_id} for i in range(len(chunks))]
     document_collection.add(
         documents=chunks,
         metadatas=metadatas,
-        ids=ids
+        ids=ids,
+ 
     )
-def query_chroma(query_text: str, n_results: int = 3):
+def query_chroma(query_text: str, user_id: str, n_results: int = 3):
     """
     Finds the top `n_results` most semantically similar chunks to `query_text`.
     """
     results = document_collection.query(
         query_texts=[query_text],
-        n_results=n_results
+        n_results=n_results,
+        where={"user_id": user_id}
     )
     return results
 
-import os
-import httpx
-from dotenv import load_dotenv
-from fastapi import HTTPException
 
 load_dotenv()
 
@@ -92,3 +98,29 @@ Question:
             raise HTTPException(status_code=500, detail=data["error"])
         return data["choices"][0]["message"]["content"]
 
+
+def hash_password(password: str) -> str:
+    encoded_password = password.encode('utf-8')
+    hashed_password = bcrypt.hashpw(encoded_password, bcrypt.gensalt())
+    return hashed_password.decode('utf-8')
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(minutes=30)
+    token = jwt.encode(to_encode, os.getenv("SECRET_KEY_JWT"), algorithm="HS256")
+    return token
+
+def get_current_user(request: Request) -> str:
+    token = request.cookies.get("access_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Unauthorized user")
+    try:
+        decode_token = jwt.decode(token, os.getenv("SECRET_KEY_JWT"), algorithms=["HS256"])
+        return decode_token["sub"]
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
