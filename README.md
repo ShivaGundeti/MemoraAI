@@ -20,9 +20,9 @@ MemoraAI is an intelligent second-brain and knowledge-base assistant. It allows 
 *   🧮 **all-MiniLM-L6-v2 (ONNX)** - Local lightweight embedding model for vector search
 *   🤖 **OpenRouter / Gemini 3.1 Flash Lite** - LLM inference with grounding on retrieved chunks
 
-**Frontend (Upcoming):**
-*   ⚛️ **Next.js & React** - Modern web interface
-*   🎨 **Tailwind CSS** - Clean, responsive UI
+**Frontend:**
+*   ⚛️ **Next.js & React** - Modern web interface (`frontend/`)
+*   🎨 **Tailwind CSS** - Clean, responsive dashboard UI
 
 ---
 
@@ -42,10 +42,15 @@ MemoraAI is an intelligent second-brain and knowledge-base assistant. It allows 
 - [x] Overlapping character window algorithm (`chunk_size=500`, `overlap=50`) in `services.py` to preserve semantic continuity across chunk boundaries.
 
 ### 4. Vector Semantic Search & RAG
-- [x] Persistent ChromaDB vector collection.
+- [x] Persistent ChromaDB vector collection with multi-tenant `user_id` isolation.
 - [x] Automated relational linking between MongoDB document IDs and ChromaDB chunk metadata.
 - [x] Fast semantic search endpoint (`GET /api/search/?query=...`).
 - [x] Full RAG pipeline (`GET /api/ask/?question=...`) combining vector retrieval + Gemini 3.1 Flash Lite synthesis with source attribution.
+
+### 5. Authentication & Security
+- [x] User registration & login (`bcrypt` one-way password hashing).
+- [x] Stateless JWT authentication stored in `HttpOnly` cookies.
+- [x] Protected routes via FastAPI `Depends(get_current_user)` dependency injection.
 
 ---
 
@@ -54,13 +59,16 @@ MemoraAI is an intelligent second-brain and knowledge-base assistant. It allows 
 | Method | Endpoint | Description |
 |---|---|---|
 | `GET` | `/health` | Server health check |
-| `POST` | `/api/document` | Create a new text note |
-| `GET` | `/api/document/{userid}` | Retrieve all notes for a user |
+| `POST` | `/api/auth/register` | Register a new user (`bcrypt` hashed password) |
+| `POST` | `/api/auth/login` | Login and set `HttpOnly` JWT cookie |
+| `POST` | `/api/auth/logout` | Clear JWT cookie |
+| `POST` | `/api/document` | Create a new text note (Protected) |
+| `GET` | `/api/document` | Retrieve all notes for the logged-in user (Protected) |
 | `PUT` | `/api/document/{id}` | Update note by ID |
 | `DELETE` | `/api/document/{id}` | Delete note by ID |
-| `POST` | `/api/upload/` | Ingest PDF, extract text, chunk & index into ChromaDB |
-| `GET` | `/api/search/?query={q}` | Semantic vector search across indexed chunks |
-| `GET` | `/api/ask/?question={q}` | Ask AI questions grounded in uploaded documents (RAG) |
+| `POST` | `/api/upload/` | Ingest PDF, extract text, chunk & index into ChromaDB (Protected) |
+| `GET` | `/api/search/?query={q}` | Semantic vector search across user's indexed chunks (Protected) |
+| `GET` | `/api/ask/?question={q}` | Ask AI questions grounded in user's documents (Protected) |
 
 ---
 
