@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   History,
   Plus,
+  X,
 } from "lucide-react";
 
 interface SourceMeta {
@@ -47,6 +48,7 @@ export default function Home() {
   const [loadingAi, setLoadingAi] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<"home" | "memo">("home");
+  const [memoOpen, setMemoOpen] = useState(true);
   const [user, setUser] = useState({ firstname: "Guest", lastname: "User", email: "" });
 
   const getUser = async () => {
@@ -259,7 +261,10 @@ export default function Home() {
             </button>
 
             <button
-              onClick={() => setActiveTab("memo")}
+              onClick={() => {
+                setActiveTab("memo");
+                setMemoOpen(true);
+              }}
               title="Memo AI"
               className={`w-full rounded-xl text-sm font-medium flex items-center transition cursor-pointer ${
                 sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-3"
@@ -383,10 +388,12 @@ export default function Home() {
 
           {/* RIGHT SIDE (OR FULL WIDTH WHEN MEMO TAB SELECTED): MEMO CHATBOT */}
           <section
-            className={`rounded-2xl bg-[#101012] border border-neutral-800/80 flex flex-col overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] ${
-              activeTab === "memo"
-                ? "flex-1 w-full"
-                : "w-full lg:w-[400px] xl:w-[440px] shrink-0"
+            className={`rounded-2xl bg-[#101012] border border-neutral-800/80 flex flex-col overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] origin-bottom-right transition-all duration-300 ease-out ${
+              !memoOpen && activeTab !== "memo"
+                ? "w-0 opacity-0 scale-0 pointer-events-none border-0"
+                : activeTab === "memo"
+                ? "flex-1 w-full opacity-100 scale-100"
+                : "w-full lg:w-[400px] xl:w-[440px] shrink-0 opacity-100 scale-100"
             }`}
           >
             {/* Chatbot Header */}
@@ -422,6 +429,15 @@ export default function Home() {
                 >
                   <History className="w-4 h-4" />
                 </button>
+                {activeTab === "home" && (
+                  <button
+                    onClick={() => setMemoOpen(false)}
+                    title="Close Memo"
+                    className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800/80 transition cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             </div>
 
@@ -532,6 +548,21 @@ export default function Home() {
           </section>
         </div>
       </div>
+
+      {/* FLOATING 3D GLOWING AI ORB (When Memo is closed) */}
+      {!memoOpen && activeTab === "home" && (
+        <button
+          onClick={() => setMemoOpen(true)}
+          title="Open Memo AI"
+          className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-[#AC4BC1] via-[#FF5B31] to-[#ff8566] p-3 flex items-center justify-center cursor-pointer transition-all duration-300 hover:scale-110 active:scale-95 shadow-[0_0_28px_rgba(255,91,49,0.6),0_0_50px_rgba(172,75,193,0.4),inset_0_2px_6px_rgba(255,255,255,0.45)] animate-pulse"
+        >
+          <img
+            src="/Logo-memoraAI.png"
+            alt="Open Memo AI"
+            className="w-7 h-7 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)]"
+          />
+        </button>
+      )}
     </div>
   );
 }
