@@ -33,7 +33,6 @@ def store_chunks_in_chroma(chunks: list[str], filename: str, doc_id: str,user_id
         documents=chunks,
         metadatas=metadatas,
         ids=ids,
- 
     )
 def query_chroma(query_text: str, user_id: str, n_results: int = 3):
     """
@@ -97,6 +96,54 @@ Question:
         if "error" in data:
             raise HTTPException(status_code=500, detail=data["error"])
         return data["choices"][0]["message"]["content"]
+
+
+
+async def classify_document_folder(filename: str, text_preview: str, existing_folders: list[str]) -> str:
+    prompt = f"""You are a smart file organizer for MemoraAI.
+Given a filename, a preview of its content, and a list of existing folders:
+- If the document fits one of the existing folders, return that EXACT folder name.
+- Otherwise, create a clean 1-2 word category folder name (e.g. Resumes, Certificates, Invoices, Notes).
+- Return ONLY the folder name. No quotes, no punctuation, no extra text.
+
+Existing Folders: {existing_folders}
+Filename: {filename}
+Content Preview: {text_preview}
+"""
+
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+    }
+
+    payload = {
+        "model": "google/gemini-3.1-flash-lite",
+        "max_tokens": 20,
+        "messages": [
+            {"role": "user", "content": prompt}
+        ],
+        "provider": {
+            "only": ["google-ai-studio"],
+            "allow_fallbacks": False
+        }
+    }
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=30.0
+            )
+            data = response.json()
+            if "error" in data:
+                return "General"
+            folder = data["choices"][0]["message"]["content"].strip()
+            return folder if folder else "General"
+    except Exception:
+        return "General"
+
 
 
 def hash_password(password: str) -> str:

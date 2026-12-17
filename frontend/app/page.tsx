@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
 import {
@@ -17,6 +17,11 @@ import {
   History,
   Plus,
   X,
+  Folder,
+  Mic,
+  MicOff,
+  Copy,
+  Check,
 } from "lucide-react";
 
 interface SourceMeta {
@@ -38,7 +43,8 @@ interface ChatSession {
 
 export default function Home() {
   const router = useRouter();
-  const [files, setFiles] = useState<{ _id: string; title: string }[]>([]);
+  const [files, setFiles] = useState<{ _id: string; title: string; folder?: string }[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const [userq, setUserq] = useState("");
@@ -49,6 +55,15 @@ export default function Home() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<"home" | "memo">("home");
   const [memoOpen, setMemoOpen] = useState(true);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [isListening, setIsListening] = useState(false);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const voiceBaseTextRef = useRef("");
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [user, setUser] = useState({ firstname: "Guest", lastname: "User", email: "" });
 
   const getUser = async () => {
@@ -77,7 +92,7 @@ export default function Home() {
       const res = await axios.get("http://localhost:8000/api/document", {
         withCredentials: true,
       });
-      setFiles(res.data.Notes || []);
+      setFiles(res.data.Documents || []);
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 401) {
         router.push("/auth/login");
@@ -128,23 +143,55 @@ export default function Home() {
     setShowHistory(false);
   };
 
-  const uploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!event.target.files?.[0]) return;
+  const handleFileSelect = (file: File | undefined) => {
+    if (!file) return;
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      return;
+    }
+    setSelectedFile(file);
+    setUploadProgress(0);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    handleFileSelect(e.dataTransfer.files?.[0]);
+  };
+
+  const closeUploadModal = () => {
+    if (uploading) return;
+    setUploadModalOpen(false);
+    setSelectedFile(null);
+    setUploadProgress(0);
+    setIsDragging(false);
+  };
+
+  const uploadFile = async () => {
+    if (!selectedFile || uploading) return;
     setUploading(true);
+    setUploadProgress(0);
 
     const formdata = new FormData();
-    formdata.append("file", event.target.files[0]);
+    formdata.append("file", selectedFile);
 
     try {
       await axios.post("http://localhost:8000/api/upload/", formdata, {
         withCredentials: true,
+        onUploadProgress: (progressEvent) => {
+          if (progressEvent.total) {
+            const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+            setUploadProgress(percent);
+          }
+        },
       });
       await fetchFiles();
+      setUploadModalOpen(false);
+      setSelectedFile(null);
+      setUploadProgress(0);
     } catch (err) {
       console.error("Upload error:", err);
     } finally {
       setUploading(false);
-      event.target.value = "";
     }
   };
 
@@ -195,9 +242,160 @@ export default function Home() {
     }
   };
 
-  const filteredFiles = files.filter((file) =>
-    file.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 144)}px`;
+    }
+  }, [userq]);
+
+  const toggleVoiceInput = () => {
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    type SpeechRecInstance = {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: (event: {
+        results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+      }) => void;
+      onerror: () => void;
+      onend: () => void;
+      start: () => void;
+      stop: () => void;
+    };
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecInstance;
+      webkitSpeechRecognition?: new () => SpeechRecInstance;
+    };
+
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      alert("Voice input is not supported in this browser. Try Chrome or Edge.");
+      return;
+    }
+
+    const recognition = new SpeechRec();
+    recognition.lang = "en-US";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    voiceBaseTextRef.current = userq.trim();
+    recognitionRef.current = recognition;
+    setIsListening(true);
+
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let i = 0; i < event.results.length; i++) {
+        transcript += event.results[i][0].transcript;
+      }
+      const base = voiceBaseTextRef.current;
+      setUserq(base ? `${base} ${transcript}`.trim() : transcript.trim());
+    };
+
+    recognition.onerror = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+    recognition.onend = () => {
+      setIsListening(false);
+      recognitionRef.current = null;
+    };
+    recognition.start();
+  };
+
+  const copyMessage = (text: string, idx: number) => {
+    navigator.clipboard.writeText(text);
+    setCopiedIdx(idx);
+    setTimeout(() => setCopiedIdx(null), 1500);
+  };
+
+  const renderInlineMarkdown = (text: string) => {
+    const parts = text.split(/(\*\*.*?\*\*|`.*?`)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return (
+          <strong key={i} className="font-semibold text-white">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith("`") && part.endsWith("`")) {
+        return (
+          <code
+            key={i}
+            className="px-1.5 py-0.5 rounded bg-neutral-800 text-[#FF5B31] text-xs font-mono"
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return <span key={i}>{part}</span>;
+    });
+  };
+
+  const renderMarkdown = (content: string) => {
+    const lines = content.split("\n");
+    return (
+      <div className="space-y-2 text-sm leading-relaxed text-neutral-200">
+        {lines.map((line, i) => {
+          const trimmed = line.trim();
+          if (!trimmed) return <div key={i} className="h-1" />;
+
+          if (trimmed.startsWith("### ")) {
+            return (
+              <h4 key={i} className="text-sm font-semibold text-white pt-2">
+                {renderInlineMarkdown(trimmed.slice(4))}
+              </h4>
+            );
+          }
+          if (trimmed.startsWith("## ") || trimmed.startsWith("# ")) {
+            const text = trimmed.replace(/^#+\s+/, "");
+            return (
+              <h3 key={i} className="text-base font-bold text-white pt-2">
+                {renderInlineMarkdown(text)}
+              </h3>
+            );
+          }
+          if (/^[\*\-]\s+/.test(trimmed)) {
+            return (
+              <div key={i} className="flex items-start gap-2.5 pl-1">
+                <span className="text-[#FF5B31] mt-1.5 text-[10px]">●</span>
+                <p className="flex-1">{renderInlineMarkdown(trimmed.replace(/^[\*\-]\s+/, ""))}</p>
+              </div>
+            );
+          }
+          if (/^\d+\.\s+/.test(trimmed)) {
+            const match = trimmed.match(/^(\d+\.)\s+(.*)$/);
+            return (
+              <div key={i} className="flex items-start gap-2.5 pl-1">
+                <span className="text-[#FF5B31] font-semibold min-w-[18px]">
+                  {match?.[1]}
+                </span>
+                <p className="flex-1">{renderInlineMarkdown(match?.[2] || trimmed)}</p>
+              </div>
+            );
+          }
+          return <p key={i}>{renderInlineMarkdown(trimmed)}</p>;
+        })}
+      </div>
+    );
+  };
+
+  const filteredFiles = files.filter((file) => {
+    const matchesSearch = file.title.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesFolder = selectedFolder
+      ? (file.folder || "General") === selectedFolder
+      : true;
+    return matchesSearch && matchesFolder;
+  });
+
+  const folders = Array.from(new Set(files.map((f) => f.folder || "General")));
 
   const initials =
     `${user.firstname?.[0] || "G"}${user.lastname?.[0] || "U"}`.toUpperCase();
@@ -302,9 +500,21 @@ export default function Home() {
           <div className="hidden sm:flex items-center gap-2 text-sm">
             <span className="text-neutral-500">Workspace</span>
             <span className="text-neutral-700">/</span>
-            <span className="font-medium text-neutral-200">
+            <button
+              onClick={() => {
+                setActiveTab("home");
+                setSelectedFolder(null);
+              }}
+              className="font-medium text-neutral-200 hover:text-[#FF5B31] transition cursor-pointer"
+            >
               {activeTab === "home" ? "Home" : "Memo"}
-            </span>
+            </button>
+            {activeTab === "home" && selectedFolder && (
+              <>
+                <span className="text-neutral-600">&gt;</span>
+                <span className="font-medium text-[#FF5B31]">{selectedFolder}</span>
+              </>
+            )}
           </div>
 
           {/* Center Search Bar */}
@@ -346,26 +556,51 @@ export default function Home() {
                   {files.length} {files.length === 1 ? "File" : "Files"} Added
                 </span>
 
-                <label className="cursor-pointer bg-[#FF5B31] hover:bg-[#e84e27] text-white font-medium px-4 py-2 rounded-xl text-xs transition inline-flex items-center gap-2 shadow-lg shadow-[#FF5B31]/25">
+                <button
+                  onClick={() => setUploadModalOpen(true)}
+                  className="cursor-pointer bg-[#FF5B31] hover:bg-[#e84e27] text-white font-medium px-4 py-2 rounded-xl text-xs transition inline-flex items-center gap-2 shadow-lg shadow-[#FF5B31]/25"
+                >
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{uploading ? "Uploading..." : "Upload File"}</span>
-                  <input
-                    type="file"
-                    accept=".pdf"
-                    className="hidden"
-                    onChange={uploadFile}
-                    disabled={uploading}
-                  />
-                </label>
+                  <span>Upload File</span>
+                </button>
               </div>
 
-              {/* Files Grid */}
+              {/* Folders Grid (when no folder is selected and not searching) OR Files Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {filteredFiles.length === 0 ? (
+                {files.length === 0 ? (
                   <div className="sm:col-span-2 border border-dashed border-neutral-800 rounded-2xl p-10 text-center text-neutral-500 text-sm">
-                    {files.length === 0
-                      ? "No files uploaded yet. Click 'Upload File' to add a PDF."
-                      : "No files match your search."}
+                    No files uploaded yet. Click &apos;Upload File&apos; to add a PDF.
+                  </div>
+                ) : !selectedFolder && !searchQuery ? (
+                  folders.map((folderName) => {
+                    const count = files.filter(
+                      (f) => (f.folder || "General") === folderName
+                    ).length;
+                    return (
+                      <button
+                        key={folderName}
+                        onClick={() => setSelectedFolder(folderName)}
+                        className="p-4 rounded-2xl bg-gradient-to-b from-[#18181b] to-[#121214] border border-neutral-800/90 hover:border-[#FF5B31]/50 transition-all flex items-center justify-between gap-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)] hover:-translate-y-0.5 group cursor-pointer text-left"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-[#FF5B31] group-hover:scale-105 transition shrink-0">
+                            <Folder className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-medium text-sm truncate text-neutral-100">
+                              {folderName}
+                            </p>
+                            <p className="text-[11px] text-neutral-500">
+                              {count} {count === 1 ? "file" : "files"}
+                            </p>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                ) : filteredFiles.length === 0 ? (
+                  <div className="sm:col-span-2 border border-dashed border-neutral-800 rounded-2xl p-10 text-center text-neutral-500 text-sm">
+                    No files match your search.
                   </div>
                 ) : (
                   filteredFiles.map((file) => (
@@ -478,41 +713,57 @@ export default function Home() {
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex flex-col ${
-                        msg.role === "user" ? "items-end" : "items-start"
-                      }`}
-                    >
-                      <div
-                        className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
-                          msg.role === "user"
-                            ? "bg-[#FF5B31] text-white rounded-br-sm shadow-lg shadow-[#FF5B31]/20"
-                            : "bg-[#17171a] border border-neutral-800 text-neutral-200 rounded-bl-sm shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
-                        }`}
-                      >
-                        {msg.content}
-                      </div>
-
-                      {msg.sources && msg.sources.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {msg.sources.map((src, sIdx) => (
-                            <span
-                              key={sIdx}
-                              className="text-[11px] px-2 py-0.5 rounded-lg bg-neutral-900 text-neutral-400 border border-neutral-800 flex items-center gap-1"
-                            >
-                              <FileText className="w-3 h-3 text-[#FF5B31]" />
-                              <span className="truncate max-w-[130px]">
-                                {src.filename}
-                              </span>
-                              <span className="text-neutral-600">#{src.chunk_index}</span>
-                            </span>
-                          ))}
+                  messages.map((msg, idx) =>
+                    msg.role === "user" ? (
+                      <div key={idx} className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#222226] border border-neutral-700/70 px-4 py-2.5 text-sm leading-relaxed text-neutral-100">
+                          {msg.content}
                         </div>
-                      )}
-                    </div>
-                  ))
+                      </div>
+                    ) : (
+                      <div key={idx} className="flex items-start gap-3 group">
+                        <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#AC4BC1] to-[#FF5B31] flex items-center justify-center shrink-0 mt-0.5">
+                          <Sparkles className="w-3.5 h-3.5 text-white" />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2.5">
+                          {renderMarkdown(msg.content)}
+
+                          <div className="flex items-center justify-between gap-2 pt-1">
+                            {msg.sources && msg.sources.length > 0 ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {msg.sources.map((src, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="text-[11px] px-2 py-0.5 rounded-lg bg-neutral-900 text-neutral-400 border border-neutral-800 flex items-center gap-1"
+                                  >
+                                    <FileText className="w-3 h-3 text-[#FF5B31]" />
+                                    <span className="truncate max-w-[120px]">
+                                      {src.filename}
+                                    </span>
+                                    <span className="text-neutral-600">#{src.chunk_index}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div />
+                            )}
+
+                            <button
+                              onClick={() => copyMessage(msg.content, idx)}
+                              title="Copy response"
+                              className="p-1.5 rounded-lg text-neutral-500 hover:text-white hover:bg-neutral-800 transition cursor-pointer shrink-0"
+                            >
+                              {copiedIdx === idx ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )
+                  )
                 )}
 
                 {loadingAi && (
@@ -527,15 +778,37 @@ export default function Home() {
 
             {/* Chat Input */}
             <div className="p-4 border-t border-neutral-800/80 bg-[#0d0d0f]">
-              <div className="flex items-center gap-2 bg-[#17171a] border border-neutral-800 focus-within:border-[#FF5B31]/60 rounded-xl p-1.5 transition">
-                <input
-                  type="text"
+              <div className="flex items-end gap-2 bg-[#17171a] border border-neutral-800 focus-within:border-[#FF5B31]/60 rounded-xl p-1.5 transition">
+                <textarea
+                  ref={textareaRef}
+                  rows={1}
                   placeholder="Ask Memo..."
                   value={userq}
                   onChange={(e) => setUserq(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && talktoAI()}
-                  className="flex-1 bg-transparent px-3 py-2 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      talktoAI();
+                    }
+                  }}
+                  className="flex-1 bg-transparent px-3 py-2 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none resize-none max-h-36 overflow-y-auto leading-relaxed"
                 />
+                <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  title={isListening ? "Stop listening" : "Speak to Memo"}
+                  className={`p-2.5 rounded-lg transition cursor-pointer ${
+                    isListening
+                      ? "bg-red-500/20 text-red-400 animate-pulse"
+                      : "text-neutral-400 hover:text-white hover:bg-neutral-800"
+                  }`}
+                >
+                  {isListening ? (
+                    <MicOff className="w-4 h-4" />
+                  ) : (
+                    <Mic className="w-4 h-4" />
+                  )}
+                </button>
                 <button
                   onClick={talktoAI}
                   disabled={loadingAi || !userq.trim()}
@@ -562,6 +835,115 @@ export default function Home() {
             className="w-7 h-7 object-contain drop-shadow-[0_2px_6px_rgba(0,0,0,0.5)]"
           />
         </button>
+      )}
+
+      {/* UPLOAD FILE MODAL */}
+      {uploadModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-[#101012] border border-neutral-800/90 p-6 space-y-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.07),0_24px_60px_-12px_rgba(0,0,0,0.9)]">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-white">Upload File</h2>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                  AI will auto-organize your PDF into a smart folder
+                </p>
+              </div>
+              <button
+                onClick={closeUploadModal}
+                disabled={uploading}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 transition cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Dashed Dropzone */}
+            <label
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={handleDrop}
+              className={`flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed p-8 text-center cursor-pointer transition-all ${
+                isDragging
+                  ? "border-[#FF5B31] bg-[#FF5B31]/10"
+                  : "border-neutral-700 hover:border-[#FF5B31]/60 bg-[#17171a]/70"
+              }`}
+            >
+              <div className="w-12 h-12 rounded-2xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-[#FF5B31] shadow-inner">
+                <Upload className="w-6 h-6" />
+              </div>
+
+              {selectedFile ? (
+                <div className="space-y-1 max-w-full">
+                  <p className="text-sm font-medium text-white truncate max-w-[280px]">
+                    {selectedFile.name}
+                  </p>
+                  <p className="text-xs text-neutral-400">
+                    {(selectedFile.size / 1024).toFixed(1)} KB • Ready to upload
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-neutral-200">
+                    Drop or click to upload PDF
+                  </p>
+                  <p className="text-xs text-neutral-500">
+                    Supports .pdf documents
+                  </p>
+                </div>
+              )}
+
+              <input
+                type="file"
+                accept=".pdf"
+                className="hidden"
+                disabled={uploading}
+                onChange={(e) => handleFileSelect(e.target.files?.[0])}
+              />
+            </label>
+
+            {/* Progress Bar */}
+            {uploading && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-neutral-400">
+                    {uploadProgress < 100
+                      ? "Uploading file..."
+                      : "Indexing & organizing with AI..."}
+                  </span>
+                  <span className="text-[#FF5B31] font-medium">{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-neutral-800 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#AC4BC1] to-[#FF5B31] transition-all duration-200"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                onClick={closeUploadModal}
+                disabled={uploading}
+                className="px-4 py-2 rounded-xl text-xs font-medium text-neutral-400 hover:text-white hover:bg-neutral-800 transition cursor-pointer disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={uploadFile}
+                disabled={!selectedFile || uploading}
+                className="px-5 py-2 rounded-xl text-xs font-medium bg-[#FF5B31] hover:bg-[#e84e27] text-white transition cursor-pointer disabled:opacity-40 shadow-lg shadow-[#FF5B31]/25"
+              >
+                {uploading ? "Uploading..." : "Upload"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

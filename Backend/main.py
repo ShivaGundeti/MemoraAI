@@ -4,10 +4,10 @@ import pymupdf
 from fastapi import HTTPException , FastAPI, UploadFile, File, Response, Depends
 from fastapi.middleware.cors import CORSMiddleware
 import database
-from models import NoteCreate,UserRegister, UserLogin
+from models import DocumentCreate, UserRegister, UserLogin
 from bson import ObjectId
 from bson.errors import InvalidId
-from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user
+from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder
 
 
 app = FastAPI()
@@ -33,20 +33,20 @@ async def health():
     return {"status": "ok", "message": "MemoraAI backend is running!"}
 
 @app.post("/api/document")
-async def create_note(note: NoteCreate, current_user: str = Depends(get_current_user)):
-    note_dict = note.model_dump()
-    note_dict["userid"] = current_user
-    await database.db.notes.insert_one(note_dict)
-    return {"message": "Notes Saved!!"} 
+async def create_document(doc: DocumentCreate, current_user: str = Depends(get_current_user)):
+    doc_dict = doc.model_dump()
+    doc_dict["userid"] = current_user
+    await database.db.documents.insert_one(doc_dict)
+    return {"message": "Document Saved!!"} 
 
 @app.get("/api/document")
-async def get_note(current_user: str = Depends(get_current_user)):
+async def get_documents(current_user: str = Depends(get_current_user)):
 
-    cursor = database.db.notes.find({"userid":  current_user})
+    cursor = database.db.documents.find({"userid":  current_user})
     documents = await cursor.to_list(length=100)
     for doc in documents:
         doc["_id"] = str(doc["_id"])
-    return {"Notes": documents}
+    return {"Documents": documents}
 
 
 @app.get("/api/auth/me")
@@ -61,27 +61,27 @@ async def get_user(current_user: str = Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Invalid user ID")
 
 @app.put("/api/document/{id}")
-async def update_notes(note: NoteCreate,id: str):
+async def update_document(doc: DocumentCreate, id: str):
     try:
-        updateNotes = await database.db.notes.update_one(
+        updated_doc = await database.db.documents.update_one(
             {"_id": ObjectId(id)},
-            {"$set":{"title":note.title}}
+            {"$set": {"title": doc.title}}
         )
-        if updateNotes.modified_count == 0:
-            raise HTTPException(status_code=404,detail="Notes Not Found!!")
-        return {"Message":"Updated Notes successfully"}
+        if updated_doc.modified_count == 0:
+            raise HTTPException(status_code=404, detail="Document Not Found!!")
+        return {"Message": "Updated Document successfully"}
     except InvalidId:
-        raise HTTPException(status_code=400,detail="Invalid Notes ID")
+        raise HTTPException(status_code=400, detail="Invalid Document ID")
 
 @app.delete("/api/document/{id}")
-async def delete_note(id:str):
+async def delete_document(id: str):
     try: 
-        deleteNote = await database.db.notes.delete_one({"_id":ObjectId(id)})
-        if deleteNote.deleted_count == 0:
-            raise HTTPException(status_code=404,detail="Notes not found")
-        return {"Message":"Deleted Successfully"}
+        deleted_doc = await database.db.documents.delete_one({"_id": ObjectId(id)})
+        if deleted_doc.deleted_count == 0:
+            raise HTTPException(status_code=404, detail="Document not found")
+        return {"Message": "Deleted Successfully"}
     except InvalidId:
-        raise HTTPException(status_code=400,detail="Invalid ID")
+        raise HTTPException(status_code=400, detail="Invalid ID")
 
 
 @app.post("/api/upload/")
@@ -94,11 +94,13 @@ async def upload_document(file: UploadFile = File(), current_user: str = Depends
             extracted_text += page.get_text()
         if not extracted_text.strip():
             raise HTTPException(status_code=400, detail="Could not extract text from PDF")
-        note_dict = {"title": file.filename, "content": extracted_text, "userid": current_user}
-        result = await database.db.notes.insert_one(note_dict)
+        existing_folders = await database.db.documents.distinct("folder",{"userid":current_user})
+        folder_name = await classify_document_folder(file.filename,extracted_text[:500],existing_folders)
+        doc_dict = {"title": file.filename, "content": extracted_text, "userid": current_user, "folder": folder_name}
+        result = await database.db.documents.insert_one(doc_dict)
         chunks = chunk_text(extracted_text)
         store_chunks_in_chroma(chunks=chunks, filename=file.filename, doc_id=str(result.inserted_id), user_id=current_user)
-        return {"success": "Uploaded File Successfully"}
+        return {"success": "Uploaded File Successfully","folder":folder_name}
     except HTTPException:
         raise
     except Exception as e:
