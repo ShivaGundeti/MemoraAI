@@ -1,4 +1,5 @@
 
+from anyio import current_effective_deadline
 import pymupdf
 from fastapi import HTTPException , FastAPI, UploadFile, File, Response, Depends
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,7 +14,7 @@ app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,6 +49,16 @@ async def get_note(current_user: str = Depends(get_current_user)):
     return {"Notes": documents}
 
 
+@app.get("/api/auth/me")
+async def get_user(current_user: str = Depends(get_current_user)):
+    try:
+        user = await database.db.user.find_one({"_id": ObjectId(current_user)}, {"password": 0})
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        user["_id"] = str(user["_id"])
+        return {"User": user}
+    except InvalidId:
+        raise HTTPException(status_code=400, detail="Invalid user ID")
 
 @app.put("/api/document/{id}")
 async def update_notes(note: NoteCreate,id: str):
@@ -74,17 +85,24 @@ async def delete_note(id:str):
 
 
 @app.post("/api/upload/")
-async def upload_document(file:UploadFile = File(),current_user: str = Depends(get_current_user)):
-    file_bytes = await file.read()
-    pdf_document = pymupdf.open(stream=file_bytes,filetype="pdf")
-    extracted_text = ""
-    for page in pdf_document:
-        extracted_text += page.get_text()
-    note_dict = {"title": file.filename,"content":extracted_text,"userid":current_user}
-    result = await database.db.notes.insert_one(note_dict)
-    chunks = chunk_text(extracted_text)
-    store_chunks_in_chroma(chunks=chunks,filename=file.filename,doc_id=str(result.inserted_id),user_id=current_user)
-    return {"success":"Uploaded File Successfully"}
+async def upload_document(file: UploadFile = File(), current_user: str = Depends(get_current_user)):
+    try:
+        file_bytes = await file.read()
+        pdf_document = pymupdf.open(stream=file_bytes, filetype="pdf")
+        extracted_text = ""
+        for page in pdf_document:
+            extracted_text += page.get_text()
+        if not extracted_text.strip():
+            raise HTTPException(status_code=400, detail="Could not extract text from PDF")
+        note_dict = {"title": file.filename, "content": extracted_text, "userid": current_user}
+        result = await database.db.notes.insert_one(note_dict)
+        chunks = chunk_text(extracted_text)
+        store_chunks_in_chroma(chunks=chunks, filename=file.filename, doc_id=str(result.inserted_id), user_id=current_user)
+        return {"success": "Uploaded File Successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
 
 @app.get("/api/search/")
 async def search_documents(query: str,current_user: str = Depends(get_current_user)):
@@ -96,17 +114,26 @@ async def search_documents(query: str,current_user: str = Depends(get_current_us
     }
 
 @app.get("/api/ask/")
-async def ask_ai(question: str,current_user: str = Depends(get_current_user)):
-   
-    chroma_results = query_chroma(query_text=question, n_results=3,user_id=current_user)
-    relevant_chunks = chroma_results["documents"][0]
-   
-    ai_answer = await generate_rag_answer(query=question, context_chunks=relevant_chunks)
-    return {
-        "question": question,
-        "answer": ai_answer,
-        "sources": chroma_results["metadatas"][0]
-    }
+async def ask_ai(question: str, current_user: str = Depends(get_current_user)):
+    try:
+        chroma_results = query_chroma(query_text=question, n_results=3, user_id=current_user)
+        relevant_chunks = chroma_results["documents"][0] if chroma_results.get("documents") else []
+        if not relevant_chunks:
+            return {
+                "question": question,
+                "answer": "No documents indexed yet. Upload a PDF to your Knowledge Vault first!",
+                "sources": []
+            }
+        ai_answer = await generate_rag_answer(query=question, context_chunks=relevant_chunks)
+        return {
+            "question": question,
+            "answer": ai_answer,
+            "sources": chroma_results["metadatas"][0]
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI query failed: {str(e)}")
 
 
 # User Authentication

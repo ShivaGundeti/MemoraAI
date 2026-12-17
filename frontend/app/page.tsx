@@ -1,31 +1,131 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import axios from "axios";
+import {
+  Search,
+  Upload,
+  FileText,
+  Sparkles,
+  Send,
+  LogOut,
+  Home as HomeIcon,
+  Bot,
+  PanelLeftClose,
+  PanelLeftOpen,
+  History,
+  Plus,
+} from "lucide-react";
+
+interface SourceMeta {
+  filename: string;
+  chunk_index: number;
+}
+
+interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+  sources?: SourceMeta[];
+}
+
+interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+}
 
 export default function Home() {
+  const router = useRouter();
   const [files, setFiles] = useState<{ _id: string; title: string }[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
   const [userq, setUserq] = useState("");
-  const [airesponse, setAiresponse] = useState("");
-  const [sources, setSources] = useState<{ filename: string; chunk_index: number }[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [chatHistory, setChatHistory] = useState<ChatSession[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [activeTab, setActiveTab] = useState<"home" | "memo">("home");
+  const [user, setUser] = useState({ firstname: "Guest", lastname: "User", email: "" });
 
-  // Fetch all documents for this user
+  const getUser = async () => {
+    try {
+      const res = await axios.get("http://localhost:8000/api/auth/me", {
+        withCredentials: true,
+      });
+      if (res.data?.User) {
+        setUser({
+          firstname: res.data.User.firstname || "Guest",
+          lastname: res.data.User.lastname || "User",
+          email: res.data.User.email || "",
+        });
+      }
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      console.error("Error fetching user:", err);
+    }
+  };
+
   const fetchFiles = async () => {
     try {
-      const res = await axios.get("http://localhost:8000/api/document/user_123");
+      const res = await axios.get("http://localhost:8000/api/document", {
+        withCredentials: true,
+      });
       setFiles(res.data.Notes || []);
     } catch (err) {
-      console.log("No documents yet or error fetching", err);
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      console.error("Error fetching documents:", err);
     }
   };
 
   useEffect(() => {
+    getUser();
     fetchFiles();
+    const saved = localStorage.getItem("memo_chat_history");
+    if (saved) {
+      try {
+        setChatHistory(JSON.parse(saved));
+      } catch {
+        // ignore invalid stored history
+      }
+    }
   }, []);
 
-  // Upload Handler
+  const saveSessionToHistory = (updatedMessages: ChatMessage[]) => {
+    if (updatedMessages.length === 0) return;
+    const firstUserMsg = updatedMessages.find((m) => m.role === "user")?.content || "New Chat";
+    const session: ChatSession = {
+      id: Date.now().toString(),
+      title: firstUserMsg.slice(0, 40),
+      messages: updatedMessages,
+    };
+    setChatHistory((prev) => {
+      const next = [session, ...prev].slice(0, 20);
+      localStorage.setItem("memo_chat_history", JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const startNewChat = () => {
+    if (messages.length > 0) {
+      saveSessionToHistory(messages);
+    }
+    setMessages([]);
+    setShowHistory(false);
+  };
+
+  const loadChatSession = (session: ChatSession) => {
+    setMessages(session.messages);
+    setShowHistory(false);
+  };
+
   const uploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
     if (!event.target.files?.[0]) return;
     setUploading(true);
@@ -34,195 +134,403 @@ export default function Home() {
     formdata.append("file", event.target.files[0]);
 
     try {
-      await axios.post("http://localhost:8000/api/upload/", formdata);
-      await fetchFiles(); // Refresh files list!
+      await axios.post("http://localhost:8000/api/upload/", formdata, {
+        withCredentials: true,
+      });
+      await fetchFiles();
     } catch (err) {
-      console.error("Upload error", err);
+      console.error("Upload error:", err);
     } finally {
       setUploading(false);
-      // Reset input value so user can upload same file if needed
       event.target.value = "";
     }
   };
 
-  // Ask AI Handler
   const talktoAI = async () => {
-    if (!userq.trim()) return;
+    if (!userq.trim() || loadingAi) return;
+    const question = userq.trim();
+    setUserq("");
+    const userMsg: ChatMessage = { role: "user", content: question };
+    setMessages((prev) => [...prev, userMsg]);
     setLoadingAi(true);
-    setAiresponse("");
 
     try {
       const res = await axios.get(
-        `http://localhost:8000/api/ask/?question=${encodeURIComponent(userq)}`
+        `http://localhost:8000/api/ask/?question=${encodeURIComponent(question)}`,
+        { withCredentials: true }
       );
-      setAiresponse(res.data.answer);
-      setSources(res.data.sources || []);
+      const aiMsg: ChatMessage = {
+        role: "assistant",
+        content: res.data.answer,
+        sources: res.data.sources || [],
+      };
+      setMessages((prev) => [...prev, aiMsg]);
     } catch (err) {
-      setAiresponse("Error getting response from AI.");
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      setMessages((prev) => [
+        ...prev,
+        { role: "assistant", content: "Error getting response from Memo. Please try again." },
+      ]);
     } finally {
       setLoadingAi(false);
     }
   };
 
+  const handleLogout = async () => {
+    try {
+      await axios.post(
+        "http://localhost:8000/api/auth/logout",
+        {},
+        { withCredentials: true }
+      );
+    } catch (err) {
+      console.error("Logout error:", err);
+    } finally {
+      router.push("/auth/login");
+    }
+  };
+
+  const filteredFiles = files.filter((file) =>
+    file.title.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const initials =
+    `${user.firstname?.[0] || "G"}${user.lastname?.[0] || "U"}`.toUpperCase();
+
   return (
-    <div className="flex h-screen bg-slate-900 text-slate-100 font-sans">
-      {/* 1. SIDEBAR */}
-      <aside className="w-64 bg-slate-950 border-r border-slate-800 p-6 flex flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-3 mb-8">
-            <span className="text-2xl">🧠</span>
-            <h1 className="text-xl font-bold tracking-tight">MemoraAI</h1>
+    <div className="flex h-screen bg-[#070708] text-neutral-100 font-sans p-3 gap-3 overflow-hidden">
+      {/* 1. FLOATING ROUNDED COLLAPSIBLE SIDEBAR */}
+      <aside
+        className={`hidden md:flex flex-col justify-between rounded-2xl bg-[#101012] border border-neutral-800/80 py-5 transition-all duration-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] ${
+          sidebarCollapsed ? "w-20 px-3 items-center" : "w-64 px-5"
+        }`}
+      >
+        <div className="space-y-8 w-full">
+          {/* Brand Logo + Collapse Button */}
+          <div
+            className={`flex items-center ${
+              sidebarCollapsed ? "justify-center flex-col gap-4" : "justify-between px-1"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <img
+                src="/Logo-memoraAI.png"
+                alt="MemoraAI"
+                className="w-8 h-8 object-contain shrink-0"
+              />
+              {!sidebarCollapsed && (
+                <span className="text-lg font-bold tracking-tight text-white">
+                  MemoraAI
+                </span>
+              )}
+            </div>
+
+            <button
+              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              className="p-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800/80 transition cursor-pointer"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
           </div>
 
-          <nav className="space-y-2">
-            <button className="w-full text-left px-4 py-2.5 rounded-xl bg-blue-600/20 text-blue-400 font-medium flex items-center gap-2">
-              <span>📁</span> Documents
+          {/* Navigation */}
+          <nav className="space-y-2 w-full">
+            <button
+              onClick={() => setActiveTab("home")}
+              title="Home"
+              className={`w-full rounded-xl text-sm font-medium flex items-center transition cursor-pointer ${
+                sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-3"
+              } ${
+                activeTab === "home"
+                  ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
+                  : "text-neutral-400 hover:text-white hover:bg-neutral-900"
+              }`}
+            >
+              <HomeIcon className="w-4 h-4 text-white shrink-0" />
+              {!sidebarCollapsed && <span>Home</span>}
             </button>
-            <button className="w-full text-left px-4 py-2.5 rounded-xl text-slate-400 hover:bg-slate-900 transition flex items-center gap-2">
-              <span>💬</span> AI Assistant
+
+            <button
+              onClick={() => setActiveTab("memo")}
+              title="Memo AI"
+              className={`w-full rounded-xl text-sm font-medium flex items-center transition cursor-pointer ${
+                sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-3"
+              } ${
+                activeTab === "memo"
+                  ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
+                  : "text-neutral-400 hover:text-white hover:bg-neutral-900"
+              }`}
+            >
+              <Bot className="w-4 h-4 text-white shrink-0" />
+              {!sidebarCollapsed && <span>Memo</span>}
             </button>
           </nav>
         </div>
 
-        <div className="text-xs text-slate-500 border-t border-slate-800 pt-4 flex items-center justify-between">
-          <span>Backend</span>
-          <span className="text-emerald-400 flex items-center gap-1.5 font-medium">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            Connected
-          </span>
+        {/* Bottom Logout */}
+        <div className="border-t border-neutral-800/80 pt-4 w-full">
+          <button
+            onClick={handleLogout}
+            title="Sign out"
+            className={`w-full flex items-center rounded-xl text-xs font-medium text-neutral-400 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer ${
+              sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-2.5"
+            }`}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span>Sign out</span>}
+          </button>
         </div>
       </aside>
 
-      {/* 2. MAIN CONTENT AREA */}
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Navbar */}
-        <header className="h-16 border-b border-slate-800 bg-slate-950/50 backdrop-blur px-8 flex items-center justify-between">
-          <h2 className="font-semibold text-slate-300">Workspace / Second Brain</h2>
+      {/* 2. MAIN WORKSPACE SHELL */}
+      <div className="flex-1 flex flex-col gap-3 min-w-0">
+        {/* TOP NAVBAR WITH CENTER SEARCH */}
+        <header className="h-16 shrink-0 rounded-2xl bg-[#101012] border border-neutral-800/80 px-6 flex items-center justify-between gap-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
+          <div className="hidden sm:flex items-center gap-2 text-sm">
+            <span className="text-neutral-500">Workspace</span>
+            <span className="text-neutral-700">/</span>
+            <span className="font-medium text-neutral-200">
+              {activeTab === "home" ? "Home" : "Memo"}
+            </span>
+          </div>
+
+          {/* Center Search Bar */}
+          <div className="relative flex-1 max-w-md mx-auto">
+            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search your files..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-[#17171a] border border-neutral-800 focus:border-[#FF5B31]/60 focus:outline-none rounded-xl pl-10 pr-4 py-2 text-sm text-neutral-200 placeholder-neutral-500 transition"
+            />
+          </div>
+
+          {/* User Profile */}
           <div className="flex items-center gap-3">
-            <span className="text-sm text-slate-400">user_123</span>
-            <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center font-bold text-xs text-white shadow-lg shadow-blue-500/20">
-              U
+            <div className="hidden sm:block text-right">
+              <p className="text-xs font-medium text-neutral-200">
+                {user.firstname} {user.lastname}
+              </p>
+              <p className="text-[11px] text-neutral-500 truncate max-w-[140px]">
+                {user.email || "Authenticated"}
+              </p>
+            </div>
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-[#AC4BC1] to-[#FF5B31] flex items-center justify-center font-bold text-xs text-white shadow-lg shadow-[#FF5B31]/20">
+              {initials}
             </div>
           </div>
         </header>
 
-        {/* Dashboard Body */}
-        <main className="flex-1 overflow-y-auto p-8 space-y-8">
-          {/* Section A: Upload & Files Grid */}
-          <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold">Uploaded Documents</h3>
-                <p className="text-sm text-slate-400">
-                  Files processed, chunked, and indexed into ChromaDB vector memory.
-                </p>
+        {/* CENTER CONTENT + RIGHT MEMO CHATBOT */}
+        <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
+          {/* CENTER: FILES VIEW (Hidden when AI 'Memo' tab is active) */}
+          {activeTab === "home" && (
+            <main className="flex-1 rounded-2xl bg-[#101012] border border-neutral-800/80 p-6 overflow-y-auto space-y-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
+              {/* Top Slim Light-Bordered Summary & Upload Bar */}
+              <div className="w-full px-4 py-3 rounded-xl border border-neutral-800/80 flex items-center justify-between gap-4">
+                <span className="text-sm font-medium text-neutral-300">
+                  {files.length} {files.length === 1 ? "File" : "Files"} Added
+                </span>
+
+                <label className="cursor-pointer bg-[#FF5B31] hover:bg-[#e84e27] text-white font-medium px-4 py-2 rounded-xl text-xs transition inline-flex items-center gap-2 shadow-lg shadow-[#FF5B31]/25">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{uploading ? "Uploading..." : "Upload File"}</span>
+                  <input
+                    type="file"
+                    accept=".pdf"
+                    className="hidden"
+                    onChange={uploadFile}
+                    disabled={uploading}
+                  />
+                </label>
               </div>
 
-              {/* Upload Button */}
-              <label className="cursor-pointer bg-blue-600 hover:bg-blue-500 text-white font-medium px-4 py-2 rounded-xl text-sm transition inline-flex items-center gap-2 shadow-lg shadow-blue-600/20">
-                {uploading ? (
-                  <>
-                    <span className="animate-spin text-base">⏳</span>
-                    <span>Processing...</span>
-                  </>
+              {/* Files Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {filteredFiles.length === 0 ? (
+                  <div className="sm:col-span-2 border border-dashed border-neutral-800 rounded-2xl p-10 text-center text-neutral-500 text-sm">
+                    {files.length === 0
+                      ? "No files uploaded yet. Click 'Upload File' to add a PDF."
+                      : "No files match your search."}
+                  </div>
                 ) : (
-                  <>
-                    <span>+</span>
-                    <span>Upload PDF</span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept=".pdf"
-                  className="hidden"
-                  onChange={uploadFile}
-                  disabled={uploading}
-                />
-              </label>
-            </div>
-
-            {/* Document Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {files.length === 0 ? (
-                <div className="col-span-3 border border-dashed border-slate-800 rounded-2xl p-8 text-center text-slate-500">
-                  No documents uploaded yet. Upload a PDF to start!
-                </div>
-              ) : (
-                files.map((file) => (
-                  <div
-                    key={file._id}
-                    className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-blue-500/50 transition flex items-start gap-3 group"
-                  >
-                    <span className="text-2xl p-2 rounded-lg bg-slate-900 group-hover:scale-105 transition">
-                      📄
-                    </span>
-                    <div className="overflow-hidden flex-1">
-                      <p className="font-medium text-sm truncate text-slate-200">{file.title}</p>
-                      <p className="text-xs text-emerald-400 mt-1 flex items-center gap-1">
-                        <span>●</span> Vector Indexed
+                  filteredFiles.map((file) => (
+                    <div
+                      key={file._id}
+                      className="p-4 rounded-2xl bg-gradient-to-b from-[#18181b] to-[#121214] border border-neutral-800/90 hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)] hover:-translate-y-0.5 group"
+                    >
+                      <div className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-[#FF5B31] group-hover:scale-105 transition shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                      <p className="font-medium text-sm truncate text-neutral-100">
+                        {file.title}
                       </p>
                     </div>
+                  ))
+                )}
+              </div>
+            </main>
+          )}
+
+          {/* RIGHT SIDE (OR FULL WIDTH WHEN MEMO TAB SELECTED): MEMO CHATBOT */}
+          <section
+            className={`rounded-2xl bg-[#101012] border border-neutral-800/80 flex flex-col overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] ${
+              activeTab === "memo"
+                ? "flex-1 w-full"
+                : "w-full lg:w-[400px] xl:w-[440px] shrink-0"
+            }`}
+          >
+            {/* Chatbot Header */}
+            <div className="px-5 py-4 border-b border-neutral-800/80 flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#AC4BC1] to-[#FF5B31] flex items-center justify-center">
+                  <Sparkles className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Memo</h2>
+                  <p className="text-[11px] text-neutral-500">
+                    Ask anything from your files
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={startNewChat}
+                  title="New chat"
+                  className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800/80 transition cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => setShowHistory(!showHistory)}
+                  title="Chat history"
+                  className={`p-2 rounded-lg transition cursor-pointer ${
+                    showHistory
+                      ? "bg-neutral-800 text-white"
+                      : "text-neutral-400 hover:text-white hover:bg-neutral-800/80"
+                  }`}
+                >
+                  <History className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Body: Chat History Drawer OR Chat Messages */}
+            {showHistory ? (
+              <div className="flex-1 overflow-y-auto p-4 space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-neutral-500 px-2 pb-1">
+                  Previous Chats
+                </p>
+                {chatHistory.length === 0 ? (
+                  <p className="text-xs text-neutral-500 px-2 py-6 text-center">
+                    No previous chats yet. Start a conversation and click + to save it!
+                  </p>
+                ) : (
+                  chatHistory.map((session) => (
+                    <button
+                      key={session.id}
+                      onClick={() => loadChatSession(session)}
+                      className="w-full text-left px-3.5 py-2.5 rounded-xl bg-[#17171a] hover:bg-neutral-800 border border-neutral-800/80 text-xs text-neutral-200 truncate transition cursor-pointer"
+                    >
+                      {session.title}
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto p-5 space-y-4">
+                {messages.length === 0 ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center px-4 space-y-3">
+                    <div className="w-12 h-12 rounded-2xl bg-neutral-900 border border-neutral-800 flex items-center justify-center text-white">
+                      <Bot className="w-6 h-6" />
+                    </div>
+                    <p className="text-sm font-medium text-neutral-300">
+                      Hi, I&apos;m Memo
+                    </p>
+                    <p className="text-xs text-neutral-500">
+                      Ask me anything about your uploaded documents.
+                    </p>
                   </div>
-                ))
-              )}
-            </div>
-          </section>
-
-          {/* Section B: AI Assistant Query */}
-          <section className="bg-slate-950/80 border border-slate-800 rounded-2xl p-6 space-y-4">
-            <h3 className="text-lg font-bold flex items-center gap-2">
-              <span>✨</span> Ask Your Documents
-            </h3>
-
-            {/* Query Input */}
-            <div className="flex gap-3">
-              <input
-                type="text"
-                placeholder="e.g. What skills are required in the job description?"
-                value={userq}
-                onChange={(e) => setUserq(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && talktoAI()}
-                className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-blue-500 transition text-slate-200 placeholder-slate-500"
-              />
-              <button
-                onClick={talktoAI}
-                disabled={loadingAi || !userq.trim()}
-                className="bg-blue-600 hover:bg-blue-500 text-white font-medium px-6 py-3 rounded-xl text-sm transition disabled:opacity-50 shadow-lg shadow-blue-600/20"
-              >
-                {loadingAi ? "Thinking..." : "Send"}
-              </button>
-            </div>
-
-            {/* AI Response Display */}
-            {airesponse && (
-              <div className="mt-4 p-5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
-                <div className="text-xs font-semibold uppercase tracking-wider text-blue-400 flex items-center gap-2">
-                  <span>🤖</span> AI Answer
-                </div>
-                <div className="text-sm leading-relaxed whitespace-pre-wrap text-slate-200">
-                  {airesponse}
-                </div>
-
-                {/* Sources Badges */}
-                {sources.length > 0 && (
-                  <div className="pt-3 border-t border-slate-800 flex flex-wrap gap-2 items-center">
-                    <span className="text-xs text-slate-500">Citations:</span>
-                    {sources.map((src, idx) => (
-                      <span
-                        key={idx}
-                        className="text-xs px-2.5 py-1 rounded-lg bg-slate-950 text-slate-300 border border-slate-800 flex items-center gap-1.5"
+                ) : (
+                  messages.map((msg, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex flex-col ${
+                        msg.role === "user" ? "items-end" : "items-start"
+                      }`}
+                    >
+                      <div
+                        className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                          msg.role === "user"
+                            ? "bg-[#FF5B31] text-white rounded-br-sm shadow-lg shadow-[#FF5B31]/20"
+                            : "bg-[#17171a] border border-neutral-800 text-neutral-200 rounded-bl-sm shadow-[inset_0_1px_0_0_rgba(255,255,255,0.05)]"
+                        }`}
                       >
-                        <span>📄</span>
-                        <span className="truncate max-w-[200px]">{src.filename}</span>
-                        <span className="text-slate-500">#{src.chunk_index}</span>
-                      </span>
-                    ))}
+                        {msg.content}
+                      </div>
+
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {msg.sources.map((src, sIdx) => (
+                            <span
+                              key={sIdx}
+                              className="text-[11px] px-2 py-0.5 rounded-lg bg-neutral-900 text-neutral-400 border border-neutral-800 flex items-center gap-1"
+                            >
+                              <FileText className="w-3 h-3 text-[#FF5B31]" />
+                              <span className="truncate max-w-[130px]">
+                                {src.filename}
+                              </span>
+                              <span className="text-neutral-600">#{src.chunk_index}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+
+                {loadingAi && (
+                  <div className="flex items-start">
+                    <div className="rounded-2xl rounded-bl-sm bg-[#17171a] border border-neutral-800 px-4 py-3 text-xs text-neutral-400 animate-pulse">
+                      Memo is thinking...
+                    </div>
                   </div>
                 )}
               </div>
             )}
+
+            {/* Chat Input */}
+            <div className="p-4 border-t border-neutral-800/80 bg-[#0d0d0f]">
+              <div className="flex items-center gap-2 bg-[#17171a] border border-neutral-800 focus-within:border-[#FF5B31]/60 rounded-xl p-1.5 transition">
+                <input
+                  type="text"
+                  placeholder="Ask Memo..."
+                  value={userq}
+                  onChange={(e) => setUserq(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && talktoAI()}
+                  className="flex-1 bg-transparent px-3 py-2 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none"
+                />
+                <button
+                  onClick={talktoAI}
+                  disabled={loadingAi || !userq.trim()}
+                  className="p-2.5 rounded-lg bg-[#FF5B31] hover:bg-[#e84e27] text-white transition disabled:opacity-40 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </section>
-        </main>
+        </div>
       </div>
     </div>
   );
