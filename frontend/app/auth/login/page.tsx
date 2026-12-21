@@ -1,6 +1,8 @@
 'use client'
 
 import axios from "axios"
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
 import { Eye, EyeOff } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -23,7 +25,7 @@ export default function Login() {
         e.preventDefault()
         setError("")
         try {
-            await axios.post("http://localhost:8000/api/auth/login", formFields, { withCredentials: true })
+            await axios.post(`${API_URL}/api/auth/login`, formFields, { withCredentials: true })
             router.push('/')
         } catch (err) {
             if (axios.isAxiosError(err)) {

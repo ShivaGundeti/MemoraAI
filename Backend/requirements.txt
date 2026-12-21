@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+motor
+pymupdf
+chromadb
+httpx
+python-dotenv
+pyjwt
+bcrypt
+python-multipart

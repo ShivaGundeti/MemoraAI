@@ -3,6 +3,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 import {
   Search,
   Upload,
@@ -22,6 +24,8 @@ import {
   MicOff,
   Copy,
   Check,
+  Sun,
+  Moon,
 } from "lucide-react";
 
 interface SourceMeta {
@@ -61,6 +65,7 @@ export default function Home() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isListening, setIsListening] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [isDark, setIsDark] = useState(true);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const voiceBaseTextRef = useRef("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -68,7 +73,7 @@ export default function Home() {
 
   const getUser = async () => {
     try {
-      const res = await axios.get("http://localhost:8000/api/auth/me", {
+      const res = await axios.get(`${API_URL}/api/auth/me`, {
         withCredentials: true,
       });
       if (res.data?.User) {
@@ -89,7 +94,7 @@ export default function Home() {
 
   const fetchFiles = async () => {
     try {
-      const res = await axios.get("http://localhost:8000/api/document", {
+      const res = await axios.get(`${API_URL}/api/document`, {
         withCredentials: true,
       });
       setFiles(res.data.Documents || []);
@@ -105,6 +110,8 @@ export default function Home() {
   useEffect(() => {
     getUser();
     fetchFiles();
+    const savedTheme = localStorage.getItem("memora_theme");
+    if (savedTheme === "light") setIsDark(false);
     const saved = localStorage.getItem("memo_chat_history");
     if (saved) {
       try {
@@ -175,7 +182,7 @@ export default function Home() {
     formdata.append("file", selectedFile);
 
     try {
-      await axios.post("http://localhost:8000/api/upload/", formdata, {
+      await axios.post(`${API_URL}/api/upload/`, formdata, {
         withCredentials: true,
         onUploadProgress: (progressEvent) => {
           if (progressEvent.total) {
@@ -205,7 +212,7 @@ export default function Home() {
 
     try {
       const res = await axios.get(
-        `http://localhost:8000/api/ask/?question=${encodeURIComponent(question)}`,
+        `${API_URL}/api/ask/?question=${encodeURIComponent(question)}`,
         { withCredentials: true }
       );
       const aiMsg: ChatMessage = {
@@ -231,7 +238,7 @@ export default function Home() {
   const handleLogout = async () => {
     try {
       await axios.post(
-        "http://localhost:8000/api/auth/logout",
+        `${API_URL}/api/auth/logout`,
         {},
         { withCredentials: true }
       );
@@ -400,13 +407,27 @@ export default function Home() {
   const initials =
     `${user.firstname?.[0] || "G"}${user.lastname?.[0] || "U"}`.toUpperCase();
 
+  const toggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      localStorage.setItem("memora_theme", next ? "dark" : "light");
+      return next;
+    });
+  };
+
   return (
-    <div className="flex h-screen bg-[#070708] text-neutral-100 font-sans p-3 gap-3 overflow-hidden">
+    <div
+      className={`flex h-screen font-sans p-3 gap-3 overflow-hidden transition-colors duration-200 ${
+        isDark ? "bg-[#070708] text-neutral-100" : "bg-neutral-100 text-neutral-900"
+      }`}
+    >
       {/* 1. FLOATING ROUNDED COLLAPSIBLE SIDEBAR */}
       <aside
-        className={`hidden md:flex flex-col justify-between rounded-2xl bg-[#101012] border border-neutral-800/80 py-5 transition-all duration-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] ${
-          sidebarCollapsed ? "w-20 px-3 items-center" : "w-64 px-5"
-        }`}
+        className={`hidden md:flex flex-col justify-between rounded-2xl border py-5 transition-all duration-300 ${
+          isDark
+            ? "bg-[#101012] border-neutral-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)]"
+            : "bg-white border-neutral-200 shadow-sm"
+        } ${sidebarCollapsed ? "w-20 px-3 items-center" : "w-64 px-5"}`}
       >
         <div className="space-y-8 w-full">
           {/* Brand Logo + Collapse Button */}
@@ -422,7 +443,7 @@ export default function Home() {
                 className="w-8 h-8 object-contain shrink-0"
               />
               {!sidebarCollapsed && (
-                <span className="text-lg font-bold tracking-tight text-white">
+                <span className={`text-lg font-bold tracking-tight ${isDark ? "text-white" : "text-neutral-900"}`}>
                   MemoraAI
                 </span>
               )}
@@ -450,11 +471,15 @@ export default function Home() {
                 sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-3"
               } ${
                 activeTab === "home"
-                  ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
-                  : "text-neutral-400 hover:text-white hover:bg-neutral-900"
+                  ? isDark
+                    ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
+                    : "bg-neutral-100 text-neutral-900 border border-neutral-200"
+                  : isDark
+                  ? "text-neutral-400 hover:text-white hover:bg-neutral-900"
+                  : "text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100"
               }`}
             >
-              <HomeIcon className="w-4 h-4 text-white shrink-0" />
+              <HomeIcon className={`w-4 h-4 shrink-0 ${isDark ? "text-white" : "text-neutral-800"}`} />
               {!sidebarCollapsed && <span>Home</span>}
             </button>
 
@@ -468,11 +493,15 @@ export default function Home() {
                 sidebarCollapsed ? "justify-center p-3" : "px-3.5 py-2.5 gap-3"
               } ${
                 activeTab === "memo"
-                  ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
-                  : "text-neutral-400 hover:text-white hover:bg-neutral-900"
+                  ? isDark
+                    ? "bg-neutral-800/80 text-white border border-neutral-700/60 shadow-inner"
+                    : "bg-neutral-100 text-neutral-900 border border-neutral-200"
+                  : isDark
+                  ? "text-neutral-400 hover:text-white hover:bg-neutral-900"
+                  : "text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100"
               }`}
             >
-              <Bot className="w-4 h-4 text-white shrink-0" />
+              <Bot className={`w-4 h-4 shrink-0 ${isDark ? "text-white" : "text-neutral-800"}`} />
               {!sidebarCollapsed && <span>Memo</span>}
             </button>
           </nav>
@@ -496,7 +525,13 @@ export default function Home() {
       {/* 2. MAIN WORKSPACE SHELL */}
       <div className="flex-1 flex flex-col gap-3 min-w-0">
         {/* TOP NAVBAR WITH CENTER SEARCH */}
-        <header className="h-16 shrink-0 rounded-2xl bg-[#101012] border border-neutral-800/80 px-6 flex items-center justify-between gap-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
+        <header
+          className={`h-16 shrink-0 rounded-2xl border px-6 flex items-center justify-between gap-4 transition-colors ${
+            isDark
+              ? "bg-[#101012] border-neutral-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
+              : "bg-white border-neutral-200 shadow-sm"
+          }`}
+        >
           <div className="hidden sm:flex items-center gap-2 text-sm">
             <span className="text-neutral-500">Workspace</span>
             <span className="text-neutral-700">/</span>
@@ -505,7 +540,9 @@ export default function Home() {
                 setActiveTab("home");
                 setSelectedFolder(null);
               }}
-              className="font-medium text-neutral-200 hover:text-[#FF5B31] transition cursor-pointer"
+              className={`font-medium hover:text-[#FF5B31] transition cursor-pointer ${
+                isDark ? "text-neutral-200" : "text-neutral-800"
+              }`}
             >
               {activeTab === "home" ? "Home" : "Memo"}
             </button>
@@ -525,14 +562,38 @@ export default function Home() {
               placeholder="Search your files..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-[#17171a] border border-neutral-800 focus:border-[#FF5B31]/60 focus:outline-none rounded-xl pl-10 pr-4 py-2 text-sm text-neutral-200 placeholder-neutral-500 transition"
+              className={`w-full border focus:border-[#FF5B31]/60 focus:outline-none rounded-xl pl-10 pr-4 py-2 text-sm transition ${
+                isDark
+                  ? "bg-[#17171a] border-neutral-800 text-neutral-200 placeholder-neutral-500"
+                  : "bg-neutral-100 border-neutral-200 text-neutral-800 placeholder-neutral-400"
+              }`}
             />
           </div>
 
-          {/* User Profile */}
+          {/* Theme Toggle + User Profile */}
           <div className="flex items-center gap-3">
+            <button
+              onClick={toggleTheme}
+              title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              className={`relative w-12 h-6 rounded-full p-0.5 transition-colors cursor-pointer flex items-center ${
+                isDark
+                  ? "bg-neutral-800 border border-neutral-700"
+                  : "bg-neutral-200 border border-neutral-300"
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full flex items-center justify-center transition-transform duration-200 ${
+                  isDark
+                    ? "translate-x-0 bg-neutral-950 text-amber-400"
+                    : "translate-x-6 bg-white text-[#FF5B31] shadow-sm"
+                }`}
+              >
+                {isDark ? <Moon className="w-3 h-3" /> : <Sun className="w-3 h-3" />}
+              </span>
+            </button>
+
             <div className="hidden sm:block text-right">
-              <p className="text-xs font-medium text-neutral-200">
+              <p className={`text-xs font-medium ${isDark ? "text-neutral-200" : "text-neutral-800"}`}>
                 {user.firstname} {user.lastname}
               </p>
               <p className="text-[11px] text-neutral-500 truncate max-w-[140px]">
@@ -549,10 +610,20 @@ export default function Home() {
         <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
           {/* CENTER: FILES VIEW (Hidden when AI 'Memo' tab is active) */}
           {activeTab === "home" && (
-            <main className="flex-1 rounded-2xl bg-[#101012] border border-neutral-800/80 p-6 overflow-y-auto space-y-5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]">
+            <main
+              className={`flex-1 rounded-2xl border p-6 overflow-y-auto space-y-5 transition-colors ${
+                isDark
+                  ? "bg-[#101012] border-neutral-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)]"
+                  : "bg-white border-neutral-200 shadow-sm"
+              }`}
+            >
               {/* Top Slim Light-Bordered Summary & Upload Bar */}
-              <div className="w-full px-4 py-3 rounded-xl border border-neutral-800/80 flex items-center justify-between gap-4">
-                <span className="text-sm font-medium text-neutral-300">
+              <div
+                className={`w-full px-4 py-3 rounded-xl border flex items-center justify-between gap-4 ${
+                  isDark ? "border-neutral-800/80" : "border-neutral-200 bg-neutral-50/70"
+                }`}
+              >
+                <span className={`text-sm font-medium ${isDark ? "text-neutral-300" : "text-neutral-700"}`}>
                   {files.length} {files.length === 1 ? "File" : "Files"} Added
                 </span>
 
@@ -580,14 +651,22 @@ export default function Home() {
                       <button
                         key={folderName}
                         onClick={() => setSelectedFolder(folderName)}
-                        className="p-4 rounded-2xl bg-gradient-to-b from-[#18181b] to-[#121214] border border-neutral-800/90 hover:border-[#FF5B31]/50 transition-all flex items-center justify-between gap-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)] hover:-translate-y-0.5 group cursor-pointer text-left"
+                        className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center justify-between gap-3.5 hover:-translate-y-0.5 group cursor-pointer text-left ${
+                          isDark
+                            ? "bg-gradient-to-b from-[#18181b] to-[#121214] border-neutral-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)]"
+                            : "bg-neutral-50 border-neutral-200 shadow-sm hover:bg-white"
+                        }`}
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-[#FF5B31] group-hover:scale-105 transition shrink-0">
+                          <div
+                            className={`p-2.5 rounded-xl border text-[#FF5B31] group-hover:scale-105 transition shrink-0 ${
+                              isDark ? "bg-neutral-900 border-neutral-800" : "bg-white border-neutral-200"
+                            }`}
+                          >
                             <Folder className="w-5 h-5" />
                           </div>
                           <div className="min-w-0">
-                            <p className="font-medium text-sm truncate text-neutral-100">
+                            <p className={`font-medium text-sm truncate ${isDark ? "text-neutral-100" : "text-neutral-800"}`}>
                               {folderName}
                             </p>
                             <p className="text-[11px] text-neutral-500">
@@ -606,12 +685,20 @@ export default function Home() {
                   filteredFiles.map((file) => (
                     <div
                       key={file._id}
-                      className="p-4 rounded-2xl bg-gradient-to-b from-[#18181b] to-[#121214] border border-neutral-800/90 hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)] hover:-translate-y-0.5 group"
+                      className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 hover:-translate-y-0.5 group ${
+                        isDark
+                          ? "bg-gradient-to-b from-[#18181b] to-[#121214] border-neutral-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)]"
+                          : "bg-neutral-50 border-neutral-200 shadow-sm hover:bg-white"
+                      }`}
                     >
-                      <div className="p-2.5 rounded-xl bg-neutral-900 border border-neutral-800 text-[#FF5B31] group-hover:scale-105 transition shrink-0">
+                      <div
+                        className={`p-2.5 rounded-xl border text-[#FF5B31] group-hover:scale-105 transition shrink-0 ${
+                          isDark ? "bg-neutral-900 border-neutral-800" : "bg-white border-neutral-200"
+                        }`}
+                      >
                         <FileText className="w-5 h-5" />
                       </div>
-                      <p className="font-medium text-sm truncate text-neutral-100">
+                      <p className={`font-medium text-sm truncate ${isDark ? "text-neutral-100" : "text-neutral-800"}`}>
                         {file.title}
                       </p>
                     </div>
@@ -623,7 +710,11 @@ export default function Home() {
 
           {/* RIGHT SIDE (OR FULL WIDTH WHEN MEMO TAB SELECTED): MEMO CHATBOT */}
           <section
-            className={`rounded-2xl bg-[#101012] border border-neutral-800/80 flex flex-col overflow-hidden shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)] origin-bottom-right transition-all duration-300 ease-out ${
+            className={`rounded-2xl border flex flex-col overflow-hidden origin-bottom-right transition-all duration-300 ease-out ${
+              isDark
+                ? "bg-[#101012] border-neutral-800/80 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_16px_40px_-12px_rgba(0,0,0,0.8)]"
+                : "bg-white border-neutral-200 shadow-sm"
+            } ${
               !memoOpen && activeTab !== "memo"
                 ? "w-0 opacity-0 scale-0 pointer-events-none border-0"
                 : activeTab === "memo"
@@ -777,8 +868,12 @@ export default function Home() {
             )}
 
             {/* Chat Input */}
-            <div className="p-4 border-t border-neutral-800/80 bg-[#0d0d0f]">
-              <div className="flex items-end gap-2 bg-[#17171a] border border-neutral-800 focus-within:border-[#FF5B31]/60 rounded-xl p-1.5 transition">
+            <div className={`p-4 border-t ${isDark ? "border-neutral-800/80 bg-[#0d0d0f]" : "border-neutral-200 bg-neutral-50"}`}>
+              <div
+                className={`flex items-end gap-2 border focus-within:border-[#FF5B31]/60 rounded-xl p-1.5 transition ${
+                  isDark ? "bg-[#17171a] border-neutral-800" : "bg-white border-neutral-200"
+                }`}
+              >
                 <textarea
                   ref={textareaRef}
                   rows={1}
@@ -791,7 +886,9 @@ export default function Home() {
                       talktoAI();
                     }
                   }}
-                  className="flex-1 bg-transparent px-3 py-2 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none resize-none max-h-36 overflow-y-auto leading-relaxed"
+                  className={`flex-1 bg-transparent px-3 py-2 text-sm focus:outline-none resize-none max-h-36 overflow-y-auto leading-relaxed ${
+                    isDark ? "text-neutral-200 placeholder-neutral-500" : "text-neutral-800 placeholder-neutral-400"
+                  }`}
                 />
                 <button
                   type="button"

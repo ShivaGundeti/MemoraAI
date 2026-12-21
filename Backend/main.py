@@ -1,4 +1,5 @@
 
+import os
 from anyio import current_effective_deadline
 import pymupdf
 from fastapi import HTTPException , FastAPI, UploadFile, File, Response, Depends
@@ -12,9 +13,12 @@ from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_ra
 
 app = FastAPI()
 
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+IS_PROD = FRONTEND_URL.startswith("https://")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=[FRONTEND_URL],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -162,13 +166,23 @@ async def Login(login_payload:UserLogin,response:Response):
     if not isPasswordMatch:
         raise HTTPException(status_code=400,detail="Password is incorrect")
     access_token = create_access_token({"sub": str(User["_id"])})
-    response.set_cookie(key="access_token",value=access_token,httponly=True,samesite="lax")
+    response.set_cookie(
+        key="access_token",
+        value=access_token,
+        httponly=True,
+        samesite="none" if IS_PROD else "lax",
+        secure=IS_PROD,
+    )
     return {"message": "Login successful"}
 
 
 @app.post("/api/auth/logout")
 async def logout(response:Response):
-    response.delete_cookie("access_token")
+    response.delete_cookie(
+        "access_token",
+        samesite="none" if IS_PROD else "lax",
+        secure=IS_PROD,
+    )
     return {"Success":True,"Message":"Logout successful"}
 
 

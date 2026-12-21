@@ -1,6 +1,8 @@
 'use client'
 
 import axios from "axios"
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
 import { Eye, EyeOff } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
@@ -22,7 +24,7 @@ export default function Register() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        await axios.post("http://localhost:8000/api/auth/register", formFields)
+        await axios.post(`${API_URL}/api/auth/register`, formFields)
         router.push('/auth/login')
     }
 
