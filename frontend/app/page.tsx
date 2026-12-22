@@ -859,21 +859,20 @@ export default function Home() {
                           {/* Inline Image Previews for Cited Images */}
                           {msg.sources &&
                             (() => {
-                              const imageSources = Array.from(
-                                new Map(
-                                  msg.sources
-                                    .filter((s) =>
-                                      /\.(png|jpe?g|webp|gif)$/i.test(s.filename)
-                                    )
-                                    .map((s) => {
-                                      const url =
-                                        s.file_url ||
-                                        files.find((f) => f.title === s.filename)?.file_url;
-                                      return [s.filename, { filename: s.filename, url }];
-                                    })
-                                    .filter(([, v]) => Boolean(v.url))
-                                ).values()
-                              );
+                              const seen = new Set<string>();
+                              const imageSources: { filename: string; url: string }[] = [];
+                              for (const s of msg.sources) {
+                                if (!/\.(png|jpe?g|webp|gif)$/i.test(s.filename) || seen.has(s.filename)) {
+                                  continue;
+                                }
+                                const url =
+                                  s.file_url ||
+                                  files.find((f) => f.title === s.filename)?.file_url;
+                                if (url) {
+                                  seen.add(s.filename);
+                                  imageSources.push({ filename: s.filename, url });
+                                }
+                              }
                               if (imageSources.length === 0) return null;
                               return (
                                 <div className="flex flex-wrap gap-2 pt-1">
