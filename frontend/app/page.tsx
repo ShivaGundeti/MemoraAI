@@ -42,7 +42,7 @@ interface ChatMessage {
 }
 
 interface ChatSession {
-  id: string;
+  _id: string;
   title: string;
   messages: ChatMessage[];
 }
@@ -55,6 +55,7 @@ export default function Home() {
   const [uploading, setUploading] = useState(false);
   const [userq, setUserq] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [currentChatId, setCurrentChatId] = useState<string | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatSession[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [loadingAi, setLoadingAi] = useState(false);
@@ -110,46 +111,38 @@ export default function Home() {
     }
   };
 
+  const fetchChats = async () => {
+    try {
+      const res = await axios.get(`${API_URL}/api/chats`, {
+        withCredentials: true,
+      });
+      setChatHistory(res.data.Chats || []);
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      console.error("Error fetching chats:", err);
+    }
+  };
+
   useEffect(() => {
     getUser();
     fetchFiles();
+    fetchChats();
     const savedTheme = localStorage.getItem("memora_theme");
     if (savedTheme === "light") setIsDark(false);
-    const saved = localStorage.getItem("memo_chat_history");
-    if (saved) {
-      try {
-        setChatHistory(JSON.parse(saved));
-      } catch {
-        // ignore invalid stored history
-      }
-    }
   }, []);
 
-  const saveSessionToHistory = (updatedMessages: ChatMessage[]) => {
-    if (updatedMessages.length === 0) return;
-    const firstUserMsg = updatedMessages.find((m) => m.role === "user")?.content || "New Chat";
-    const session: ChatSession = {
-      id: Date.now().toString(),
-      title: firstUserMsg.slice(0, 40),
-      messages: updatedMessages,
-    };
-    setChatHistory((prev) => {
-      const next = [session, ...prev].slice(0, 20);
-      localStorage.setItem("memo_chat_history", JSON.stringify(next));
-      return next;
-    });
-  };
-
   const startNewChat = () => {
-    if (messages.length > 0) {
-      saveSessionToHistory(messages);
-    }
     setMessages([]);
+    setCurrentChatId(null);
     setShowHistory(false);
   };
 
   const loadChatSession = (session: ChatSession) => {
     setMessages(session.messages);
+    setCurrentChatId(session._id);
     setShowHistory(false);
   };
 
@@ -211,16 +204,20 @@ export default function Home() {
     setLoadingAi(true);
 
     try {
-      const res = await axios.get(
-        `${API_URL}/api/ask?question=${encodeURIComponent(question)}`,
-        { withCredentials: true }
-      );
+      const url = currentChatId
+        ? `${API_URL}/api/ask?question=${encodeURIComponent(question)}&chat_id=${currentChatId}`
+        : `${API_URL}/api/ask?question=${encodeURIComponent(question)}`;
+      const res = await axios.get(url, { withCredentials: true });
+      if (res.data.chat_id) {
+        setCurrentChatId(res.data.chat_id);
+      }
       const aiMsg: ChatMessage = {
         role: "assistant",
         content: res.data.answer,
         sources: res.data.sources || [],
       };
       setMessages((prev) => [...prev, aiMsg]);
+      fetchChats();
     } catch (err) {
       if (axios.isAxiosError(err) && err.response?.status === 401) {
         router.push("/auth/login");
@@ -245,6 +242,9 @@ export default function Home() {
     } catch (err) {
       console.error("Logout error:", err);
     } finally {
+      setMessages([]);
+      setChatHistory([]);
+      setCurrentChatId(null);
       router.push("/auth/login");
     }
   };
@@ -817,7 +817,7 @@ export default function Home() {
                 ) : (
                   chatHistory.map((session) => (
                     <button
-                      key={session.id}
+                      key={session._id}
                       onClick={() => loadChatSession(session)}
                       className="w-full text-left px-3.5 py-2.5 rounded-xl bg-[#17171a] hover:bg-neutral-800 border border-neutral-800/80 text-xs text-neutral-200 truncate transition cursor-pointer"
                     >
@@ -856,49 +856,45 @@ export default function Home() {
                         <div className="flex-1 min-w-0 space-y-2.5">
                           {renderMarkdown(msg.content)}
 
-                          {/* Inline Image Previews for Cited Images */}
+                          {/* Inline Image Preview for Top Matched Image */}
                           {msg.sources &&
+                            msg.sources.length > 0 &&
+                            /\.(png|jpe?g|webp|gif)$/i.test(msg.sources[0].filename) &&
                             (() => {
-                              const seen = new Set<string>();
-                              const imageSources: { filename: string; url: string }[] = [];
-                              for (const s of msg.sources) {
-                                if (!/\.(png|jpe?g|webp|gif)$/i.test(s.filename) || seen.has(s.filename)) {
-                                  continue;
-                                }
-                                const url =
-                                  s.file_url ||
-                                  files.find((f) => f.title === s.filename)?.file_url;
-                                if (url) {
-                                  seen.add(s.filename);
-                                  imageSources.push({ filename: s.filename, url });
-                                }
-                              }
-                              if (imageSources.length === 0) return null;
+                              const top = msg.sources[0];
+                              const url =
+                                top.file_url ||
+                                files.find((f) => f.title === top.filename)?.file_url;
+                              if (!url) return null;
                               return (
                                 <div className="flex flex-wrap gap-2 pt-1">
-                                  {imageSources.map((img) => (
-                                    <a
-                                      key={img.filename}
-                                      href={img.url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="block rounded-xl overflow-hidden border border-neutral-700/80 hover:border-[#FF5B31] transition group/img"
-                                    >
-                                      <img
-                                        src={img.url}
-                                        alt={img.filename}
-                                        className="w-36 h-24 object-cover group-hover/img:scale-105 transition"
-                                      />
-                                    </a>
-                                  ))}
+                                  <a
+                                    href={url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="block rounded-xl overflow-hidden border border-neutral-700/80 hover:border-[#FF5B31] transition group/img"
+                                  >
+                                    <img
+                                      src={url}
+                                      alt={top.filename}
+                                      className="w-40 h-28 object-cover group-hover/img:scale-105 transition"
+                                    />
+                                  </a>
                                 </div>
                               );
                             })()}
 
                           <div className="flex items-center justify-between gap-2 pt-1">
-                            {msg.sources && msg.sources.length > 0 ? (
+                            {msg.sources &&
+                            msg.sources.filter((src) =>
+                              msg.content.toLowerCase().includes(src.filename.toLowerCase())
+                            ).length > 0 ? (
                               <div className="flex flex-wrap gap-1.5">
-                                {msg.sources.map((src, sIdx) => (
+                                {msg.sources
+                                  .filter((src) =>
+                                    msg.content.toLowerCase().includes(src.filename.toLowerCase())
+                                  )
+                                  .map((src, sIdx) => (
                                   <span
                                     key={sIdx}
                                     className="text-[11px] px-2 py-0.5 rounded-lg bg-neutral-900 text-neutral-400 border border-neutral-800 flex items-center gap-1"

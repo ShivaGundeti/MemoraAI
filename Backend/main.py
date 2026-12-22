@@ -1,5 +1,6 @@
 
 import os
+from datetime import datetime, timezone
 from anyio import current_effective_deadline
 import pymupdf
 from fastapi import HTTPException , FastAPI, UploadFile, File, Response, Depends
@@ -152,26 +153,65 @@ async def search_documents(query: str,current_user: str = Depends(get_current_us
     }
 
 @app.get("/api/ask")
-async def ask_ai(question: str, current_user: str = Depends(get_current_user)):
+async def ask_ai(question: str, chat_id: str | None = None, current_user: str = Depends(get_current_user)):
     try:
         chroma_results = query_chroma(query_text=question, n_results=3, user_id=current_user)
         relevant_chunks = chroma_results["documents"][0] if chroma_results.get("documents") else []
         if not relevant_chunks:
             return {
                 "question": question,
-                "answer": "No documents indexed yet. Upload a PDF to your Knowledge Vault first!",
-                "sources": []
+                "answer": "No documents indexed yet. Upload a file to your workspace first!",
+                "sources": [],
+                "chat_id": chat_id,
             }
+
         ai_answer = await generate_rag_answer(query=question, context_chunks=relevant_chunks)
+        sources = chroma_results["metadatas"][0]
+        now = datetime.now(timezone.utc)
+        user_msg = {"role": "user", "content": question}
+        ai_msg = {"role": "assistant", "content": ai_answer, "sources": sources}
+
+        if chat_id:
+            try:
+                await database.db.chats.update_one(
+                    {"_id": ObjectId(chat_id), "userid": current_user},
+                    {
+                        "$push": {"messages": {"$each": [user_msg, ai_msg]}},
+                        "$set": {"updated_at": now},
+                    },
+                )
+            except InvalidId:
+                chat_id = None
+
+        if not chat_id:
+            chat_doc = {
+                "userid": current_user,
+                "title": question[:40],
+                "messages": [user_msg, ai_msg],
+                "updated_at": now,
+            }
+            inserted = await database.db.chats.insert_one(chat_doc)
+            chat_id = str(inserted.inserted_id)
+
         return {
             "question": question,
             "answer": ai_answer,
-            "sources": chroma_results["metadatas"][0]
+            "sources": sources,
+            "chat_id": chat_id,
         }
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI query failed: {str(e)}")
+
+
+@app.get("/api/chats")
+async def get_chats(current_user: str = Depends(get_current_user)):
+    cursor = database.db.chats.find({"userid": current_user}).sort("updated_at", -1)
+    chats = await cursor.to_list(length=50)
+    for chat in chats:
+        chat["_id"] = str(chat["_id"])
+    return {"Chats": chats}
 
 
 # User Authentication
@@ -202,6 +242,7 @@ async def Login(login_payload:UserLogin,response:Response):
         key="access_token",
         value=access_token,
         httponly=True,
+        max_age=3600,
         samesite="none" if IS_PROD else "lax",
         secure=IS_PROD,
     )
