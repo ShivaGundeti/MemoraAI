@@ -59,12 +59,15 @@ def chunk_text(text:str,chunk_size: int = 500,chunk_overlap: int = 50) -> list[s
         start += chunk_size - chunk_overlap
     return chunks
 
-def store_chunks_in_chroma(chunks: list[str], filename: str, doc_id: str,user_id:str):
+def store_chunks_in_chroma(chunks: list[str], filename: str, doc_id: str, user_id: str, file_url: str = ""):
    
     if not chunks:
         return
     ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
-    metadatas = [{"filename": filename, "doc_id": doc_id, "chunk_index": i,"user_id":user_id} for i in range(len(chunks))]
+    metadatas = [
+        {"filename": filename, "doc_id": doc_id, "chunk_index": i, "user_id": user_id, "file_url": file_url}
+        for i in range(len(chunks))
+    ]
     document_collection.add(
         documents=chunks,
         metadatas=metadatas,
@@ -84,6 +87,44 @@ def query_chroma(query_text: str, user_id: str, n_results: int = 3):
 def delete_chunks_from_chroma(doc_id:str):
     doc = document_collection.delete(where={"doc_id":doc_id})
     return doc
+
+async def describe_image_with_ai(image_url: str, filename: str) -> str:
+    headers = {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": "google/gemini-3.1-flash-lite",
+        "max_tokens": 300,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Describe this image in detail (people, clothing, colors, objects, visible text, and setting) so a user can search for it later.",
+                    },
+                    {"type": "image_url", "image_url": {"url": image_url}},
+                ],
+            }
+        ],
+        "provider": {"only": ["google-ai-studio"], "allow_fallbacks": False},
+    }
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=30.0,
+            )
+            data = response.json()
+            if "error" in data:
+                return f"Image file: {filename}"
+            return data["choices"][0]["message"]["content"].strip()
+    except Exception:
+        return f"Image file: {filename}"
+
 
 # cloudinary uploads
 

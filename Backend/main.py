@@ -8,7 +8,7 @@ import database
 from models import DocumentCreate, UserRegister, UserLogin
 from bson import ObjectId
 from bson.errors import InvalidId
-from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder, upload_files_to_cloudinary, delete_chunks_from_chroma, delete_file_from_cloudinary
+from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder, upload_files_to_cloudinary, delete_chunks_from_chroma, delete_file_from_cloudinary, describe_image_with_ai
 
 
 app = FastAPI()
@@ -98,21 +98,45 @@ async def delete_document(id: str, current_user: str = Depends(get_current_user)
 async def upload_document(file: UploadFile = File(), current_user: str = Depends(get_current_user)):
     try:
         file_bytes = await file.read()
-        pdf_document = pymupdf.open(stream=file_bytes, filetype="pdf")
+        filename_lower = (file.filename or "").lower()
         extracted_text = ""
-        for page in pdf_document:
-            extracted_text += page.get_text()
-        if not extracted_text.strip():
-            raise HTTPException(status_code=400, detail="Could not extract text from PDF")
-        existing_folders = await database.db.documents.distinct("folder",{"userid":current_user})
-        folder_name = await classify_document_folder(file.filename,extracted_text[:500],existing_folders)
-        upload_to_cloud =  upload_files_to_cloudinary(file_bytes,file.filename)
 
-        doc_dict = {"title": file.filename, "content": extracted_text, "userid": current_user, "folder": folder_name,"file_url":upload_to_cloud}
+        upload_to_cloud = upload_files_to_cloudinary(file_bytes, file.filename)
+
+        if filename_lower.endswith(".pdf"):
+            pdf_document = pymupdf.open(stream=file_bytes, filetype="pdf")
+            for page in pdf_document:
+                extracted_text += page.get_text()
+        elif filename_lower.endswith((".txt", ".md", ".csv", ".json")):
+            extracted_text = file_bytes.decode("utf-8", errors="ignore")
+        elif filename_lower.endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+            extracted_text = await describe_image_with_ai(upload_to_cloud, file.filename)
+        else:
+            extracted_text = f"Media or binary file: {file.filename}"
+
+        if not extracted_text.strip():
+            extracted_text = f"Uploaded file: {file.filename}"
+
+        existing_folders = await database.db.documents.distinct("folder", {"userid": current_user})
+        folder_name = await classify_document_folder(file.filename, extracted_text[:500], existing_folders)
+
+        doc_dict = {
+            "title": file.filename,
+            "content": extracted_text,
+            "userid": current_user,
+            "folder": folder_name,
+            "file_url": upload_to_cloud,
+        }
         result = await database.db.documents.insert_one(doc_dict)
         chunks = chunk_text(extracted_text)
-        store_chunks_in_chroma(chunks=chunks, filename=file.filename, doc_id=str(result.inserted_id), user_id=current_user)
-        return {"success": "Uploaded File Successfully","folder":folder_name}
+        store_chunks_in_chroma(
+            chunks=chunks,
+            filename=file.filename,
+            doc_id=str(result.inserted_id),
+            user_id=current_user,
+            file_url=upload_to_cloud,
+        )
+        return {"success": "Uploaded File Successfully", "folder": folder_name}
     except HTTPException:
         raise
     except Exception as e:

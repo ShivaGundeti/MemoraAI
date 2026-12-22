@@ -32,6 +32,7 @@ import {
 interface SourceMeta {
   filename: string;
   chunk_index: number;
+  file_url?: string;
 }
 
 interface ChatMessage {
@@ -154,9 +155,6 @@ export default function Home() {
 
   const handleFileSelect = (file: File | undefined) => {
     if (!file) return;
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      return;
-    }
     setSelectedFile(file);
     setUploadProgress(0);
   };
@@ -858,6 +856,46 @@ export default function Home() {
                         <div className="flex-1 min-w-0 space-y-2.5">
                           {renderMarkdown(msg.content)}
 
+                          {/* Inline Image Previews for Cited Images */}
+                          {msg.sources &&
+                            (() => {
+                              const imageSources = Array.from(
+                                new Map(
+                                  msg.sources
+                                    .filter((s) =>
+                                      /\.(png|jpe?g|webp|gif)$/i.test(s.filename)
+                                    )
+                                    .map((s) => {
+                                      const url =
+                                        s.file_url ||
+                                        files.find((f) => f.title === s.filename)?.file_url;
+                                      return [s.filename, { filename: s.filename, url }];
+                                    })
+                                    .filter(([, v]) => Boolean(v.url))
+                                ).values()
+                              );
+                              if (imageSources.length === 0) return null;
+                              return (
+                                <div className="flex flex-wrap gap-2 pt-1">
+                                  {imageSources.map((img) => (
+                                    <a
+                                      key={img.filename}
+                                      href={img.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="block rounded-xl overflow-hidden border border-neutral-700/80 hover:border-[#FF5B31] transition group/img"
+                                    >
+                                      <img
+                                        src={img.url}
+                                        alt={img.filename}
+                                        className="w-36 h-24 object-cover group-hover/img:scale-105 transition"
+                                      />
+                                    </a>
+                                  ))}
+                                </div>
+                              );
+                            })()}
+
                           <div className="flex items-center justify-between gap-2 pt-1">
                             {msg.sources && msg.sources.length > 0 ? (
                               <div className="flex flex-wrap gap-1.5">
@@ -1024,17 +1062,16 @@ export default function Home() {
               ) : (
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-neutral-200">
-                    Drop or click to upload PDF
+                    Drop or click to upload file
                   </p>
                   <p className="text-xs text-neutral-500">
-                    Supports .pdf documents
+                    Supports PDF, text, images, audio &amp; MP4
                   </p>
                 </div>
               )}
 
               <input
                 type="file"
-                accept=".pdf"
                 className="hidden"
                 disabled={uploading}
                 onChange={(e) => handleFileSelect(e.target.files?.[0])}
