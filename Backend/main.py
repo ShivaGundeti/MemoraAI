@@ -8,7 +8,7 @@ import database
 from models import DocumentCreate, UserRegister, UserLogin
 from bson import ObjectId
 from bson.errors import InvalidId
-from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder
+from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder, upload_files_to_cloudinary
 
 
 app = FastAPI()
@@ -100,7 +100,9 @@ async def upload_document(file: UploadFile = File(), current_user: str = Depends
             raise HTTPException(status_code=400, detail="Could not extract text from PDF")
         existing_folders = await database.db.documents.distinct("folder",{"userid":current_user})
         folder_name = await classify_document_folder(file.filename,extracted_text[:500],existing_folders)
-        doc_dict = {"title": file.filename, "content": extracted_text, "userid": current_user, "folder": folder_name}
+        upload_to_cloud =  upload_files_to_cloudinary(file_bytes,file.filename)
+
+        doc_dict = {"title": file.filename, "content": extracted_text, "userid": current_user, "folder": folder_name,"file_url":upload_to_cloud}
         result = await database.db.documents.insert_one(doc_dict)
         chunks = chunk_text(extracted_text)
         store_chunks_in_chroma(chunks=chunks, filename=file.filename, doc_id=str(result.inserted_id), user_id=current_user)
