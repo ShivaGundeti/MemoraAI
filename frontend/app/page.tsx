@@ -212,7 +212,7 @@ export default function Home() {
 
     try {
       const res = await axios.get(
-        `${API_URL}/api/ask/?question=${encodeURIComponent(question)}`,
+        `${API_URL}/api/ask?question=${encodeURIComponent(question)}`,
         { withCredentials: true }
       );
       const aiMsg: ChatMessage = {

@@ -112,7 +112,7 @@ async def upload_document(file: UploadFile = File(), current_user: str = Depends
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to process PDF: {str(e)}")
 
-@app.get("/api/search/")
+@app.get("/api/search")
 async def search_documents(query: str,current_user: str = Depends(get_current_user)):
     results = query_chroma(query_text=query, n_results=3,user_id=current_user)
     return {
@@ -121,7 +121,7 @@ async def search_documents(query: str,current_user: str = Depends(get_current_us
         "metadatas": results["metadatas"][0]
     }
 
-@app.get("/api/ask/")
+@app.get("/api/ask")
 async def ask_ai(question: str, current_user: str = Depends(get_current_user)):
     try:
         chroma_results = query_chroma(query_text=question, n_results=3, user_id=current_user)
