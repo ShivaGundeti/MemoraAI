@@ -1,6 +1,7 @@
 
+import cloudinary
+import cloudinary.uploader
 import jwt
-
 import bcrypt
 import chromadb
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,12 @@ chroma_client = chromadb.PersistentClient(path="./chroma_data")
 
 document_collection = chroma_client.get_or_create_collection(name="documents")
 
+cloudinary.config(
+    cloud_name=os.getenv("CLOUDINARY_CLOUD_NAME"),
+    api_key=os.getenv("CLOUDINARY_API_KEY"),
+    api_secret=os.getenv("CLOUDINARY_API_SECRET_KEY"),
+    secure=True,
+)
 
 def chunk_text(text:str,chunk_size: int = 500,chunk_overlap: int = 50) -> list[str]:
     chunks = []
@@ -171,3 +178,10 @@ def get_current_user(request: Request) -> str:
         return decode_token["sub"]
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+
+# cloudinary uploads
+
+def upload_files_to_cloudinary(file_bytes: bytes,filename: str):
+    result =  cloudinary.uploader.upload(file_bytes,resource_type="auto",folder="memora_files")
+    return result["secure_url"]

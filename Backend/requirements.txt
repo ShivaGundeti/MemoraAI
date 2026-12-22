@@ -8,3 +8,4 @@ python-dotenv
 pyjwt
 bcrypt
 python-multipart
+cloudinary

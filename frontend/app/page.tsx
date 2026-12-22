@@ -47,7 +47,7 @@ interface ChatSession {
 
 export default function Home() {
   const router = useRouter();
-  const [files, setFiles] = useState<{ _id: string; title: string; folder?: string }[]>([]);
+  const [files, setFiles] = useState<{ _id: string; title: string; folder?: string; file_url?: string }[]>([]);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -683,9 +683,12 @@ export default function Home() {
                   </div>
                 ) : (
                   filteredFiles.map((file) => (
-                    <div
+                    <a
                       key={file._id}
-                      className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 hover:-translate-y-0.5 group ${
+                      href={file.file_url || "#"}
+                      target={file.file_url ? "_blank" : undefined}
+                      rel="noopener noreferrer"
+                      className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 hover:-translate-y-0.5 group cursor-pointer ${
                         isDark
                           ? "bg-gradient-to-b from-[#18181b] to-[#121214] border-neutral-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)]"
                           : "bg-neutral-50 border-neutral-200 shadow-sm hover:bg-white"
@@ -701,7 +704,7 @@ export default function Home() {
                       <p className={`font-medium text-sm truncate ${isDark ? "text-neutral-100" : "text-neutral-800"}`}>
                         {file.title}
                       </p>
-                    </div>
+                    </a>
                   ))
                 )}
               </div>
