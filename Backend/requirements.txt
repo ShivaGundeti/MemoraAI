@@ -3,6 +3,7 @@ uvicorn
 motor
 pymupdf
 chromadb
+tokenizers==0.20.3
 httpx
 python-dotenv
 pyjwt
