@@ -8,7 +8,7 @@ import database
 from models import DocumentCreate, UserRegister, UserLogin
 from bson import ObjectId
 from bson.errors import InvalidId
-from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder, upload_files_to_cloudinary
+from services import chunk_text, store_chunks_in_chroma,query_chroma,generate_rag_answer, hash_password, verify_password, create_access_token, get_current_user, classify_document_folder, upload_files_to_cloudinary, delete_chunks_from_chroma, delete_file_from_cloudinary
 
 
 app = FastAPI()
@@ -78,9 +78,15 @@ async def update_document(doc: DocumentCreate, id: str):
         raise HTTPException(status_code=400, detail="Invalid Document ID")
 
 @app.delete("/api/document/{id}")
-async def delete_document(id: str):
-    try: 
-        deleted_doc = await database.db.documents.delete_one({"_id": ObjectId(id)})
+async def delete_document(id: str, current_user: str = Depends(get_current_user)):
+    try:
+        doc = await database.db.documents.find_one({"_id": ObjectId(id), "userid": current_user})
+        if not doc:
+            raise HTTPException(status_code=404, detail="Document not found")
+        delete_chunks_from_chroma(id)
+        if doc.get("file_url"):
+            delete_file_from_cloudinary(doc["file_url"])
+        deleted_doc = await database.db.documents.delete_one({"_id": ObjectId(id), "userid": current_user})
         if deleted_doc.deleted_count == 0:
             raise HTTPException(status_code=404, detail="Document not found")
         return {"Message": "Deleted Successfully"}

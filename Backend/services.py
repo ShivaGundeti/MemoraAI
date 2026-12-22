@@ -9,6 +9,8 @@ import os
 import httpx
 from dotenv import load_dotenv
 from fastapi import HTTPException, Request
+from urllib.parse import urlparse
+import re
 chroma_client = chromadb.PersistentClient(path="./chroma_data")
 
 document_collection = chroma_client.get_or_create_collection(name="documents")
@@ -19,6 +21,33 @@ cloudinary.config(
     api_secret=os.getenv("CLOUDINARY_API_SECRET_KEY"),
     secure=True,
 )
+
+def hash_password(password: str) -> str:
+    encoded_password = password.encode('utf-8')
+    hashed_password = bcrypt.hashpw(encoded_password, bcrypt.gensalt())
+    return hashed_password.decode('utf-8')
+
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(minutes=1)
+    token = jwt.encode(to_encode, os.getenv("SECRET_KEY_JWT"), algorithm="HS256")
+    return token
+
+def get_current_user(request: Request) -> str:
+    token = request.cookies.get("access_token")
+    if not token:
+        raise HTTPException(status_code=401, detail="Unauthorized user")
+    try:
+        decode_token = jwt.decode(token, os.getenv("SECRET_KEY_JWT"), algorithms=["HS256"])
+        return decode_token["sub"]
+    except jwt.PyJWTError:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+
 
 def chunk_text(text:str,chunk_size: int = 500,chunk_overlap: int = 50) -> list[str]:
     chunks = []
@@ -51,6 +80,28 @@ def query_chroma(query_text: str, user_id: str, n_results: int = 3):
         where={"user_id": user_id}
     )
     return results
+
+def delete_chunks_from_chroma(doc_id:str):
+    doc = document_collection.delete(where={"doc_id":doc_id})
+    return doc
+
+# cloudinary uploads
+
+def upload_files_to_cloudinary(file_bytes: bytes,filename: str):
+    result =  cloudinary.uploader.upload(file_bytes,resource_type="auto",folder="memora_files")
+    return result["secure_url"]
+
+def delete_file_from_cloudinary(file_url:str):
+    path = urlparse(file_url).path
+
+    public_id = path.split("/upload/", 1)[1]
+
+    public_id = re.sub(r"^v\d+/", "", public_id)
+
+    public_id = re.sub(r"\.[^/.]+$", "", public_id)
+
+    result = cloudinary.uploader.destroy(public_id,resource_type="raw")
+    return result
 
 
 load_dotenv()
@@ -153,35 +204,6 @@ Content Preview: {text_preview}
 
 
 
-def hash_password(password: str) -> str:
-    encoded_password = password.encode('utf-8')
-    hashed_password = bcrypt.hashpw(encoded_password, bcrypt.gensalt())
-    return hashed_password.decode('utf-8')
 
 
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
-
-def create_access_token(data: dict) -> str:
-    to_encode = data.copy()
-    to_encode["exp"] = datetime.now(timezone.utc) + timedelta(minutes=30)
-    token = jwt.encode(to_encode, os.getenv("SECRET_KEY_JWT"), algorithm="HS256")
-    return token
-
-def get_current_user(request: Request) -> str:
-    token = request.cookies.get("access_token")
-    if not token:
-        raise HTTPException(status_code=401, detail="Unauthorized user")
-    try:
-        decode_token = jwt.decode(token, os.getenv("SECRET_KEY_JWT"), algorithms=["HS256"])
-        return decode_token["sub"]
-    except jwt.PyJWTError:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
-# cloudinary uploads
-
-def upload_files_to_cloudinary(file_bytes: bytes,filename: str):
-    result =  cloudinary.uploader.upload(file_bytes,resource_type="auto",folder="memora_files")
-    return result["secure_url"]

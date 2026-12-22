@@ -26,6 +26,7 @@ import {
   Check,
   Sun,
   Moon,
+  Trash2,
 } from "lucide-react";
 
 interface SourceMeta {
@@ -66,6 +67,7 @@ export default function Home() {
   const [isListening, setIsListening] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [isDark, setIsDark] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
   const voiceBaseTextRef = useRef("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -407,6 +409,28 @@ export default function Home() {
   const initials =
     `${user.firstname?.[0] || "G"}${user.lastname?.[0] || "U"}`.toUpperCase();
 
+  const handleDeleteFile = async (e: React.MouseEvent, fileId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (deletingId) return;
+    setDeletingId(fileId);
+
+    try {
+      await axios.delete(`${API_URL}/api/document/${fileId}`, {
+        withCredentials: true,
+      });
+      await fetchFiles();
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 401) {
+        router.push("/auth/login");
+        return;
+      }
+      console.error("Delete error:", err);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const toggleTheme = () => {
     setIsDark((prev) => {
       const next = !prev;
@@ -688,22 +712,34 @@ export default function Home() {
                       href={file.file_url || "#"}
                       target={file.file_url ? "_blank" : undefined}
                       rel="noopener noreferrer"
-                      className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center gap-3.5 hover:-translate-y-0.5 group cursor-pointer ${
+                      className={`p-4 rounded-2xl border hover:border-[#FF5B31]/50 transition-all flex items-center justify-between gap-3.5 hover:-translate-y-0.5 group cursor-pointer ${
                         isDark
                           ? "bg-gradient-to-b from-[#18181b] to-[#121214] border-neutral-800/90 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06),0_10px_24px_-6px_rgba(0,0,0,0.7)]"
                           : "bg-neutral-50 border-neutral-200 shadow-sm hover:bg-white"
                       }`}
                     >
-                      <div
-                        className={`p-2.5 rounded-xl border text-[#FF5B31] group-hover:scale-105 transition shrink-0 ${
-                          isDark ? "bg-neutral-900 border-neutral-800" : "bg-white border-neutral-200"
-                        }`}
-                      >
-                        <FileText className="w-5 h-5" />
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`p-2.5 rounded-xl border text-[#FF5B31] group-hover:scale-105 transition shrink-0 ${
+                            isDark ? "bg-neutral-900 border-neutral-800" : "bg-white border-neutral-200"
+                          }`}
+                        >
+                          <FileText className="w-5 h-5" />
+                        </div>
+                        <p className={`font-medium text-sm truncate ${isDark ? "text-neutral-100" : "text-neutral-800"}`}>
+                          {file.title}
+                        </p>
                       </div>
-                      <p className={`font-medium text-sm truncate ${isDark ? "text-neutral-100" : "text-neutral-800"}`}>
-                        {file.title}
-                      </p>
+
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteFile(e, file._id)}
+                        disabled={deletingId === file._id}
+                        title="Delete file"
+                        className="p-2 rounded-lg text-neutral-500 hover:text-red-400 hover:bg-red-500/10 transition cursor-pointer shrink-0 disabled:opacity-40"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </a>
                   ))
                 )}
