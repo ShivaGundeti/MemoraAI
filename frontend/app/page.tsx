@@ -182,7 +182,7 @@ export default function Home() {
     formdata.append("file", selectedFile);
 
     try {
-      await axios.post(`${API_URL}/api/upload/`, formdata, {
+      await axios.post(`${API_URL}/api/upload`, formdata, {
         withCredentials: true,
         onUploadProgress: (progressEvent) => {
           if (progressEvent.total) {

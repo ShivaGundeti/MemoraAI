@@ -88,7 +88,7 @@ async def delete_document(id: str):
         raise HTTPException(status_code=400, detail="Invalid ID")
 
 
-@app.post("/api/upload/")
+@app.post("/api/upload")
 async def upload_document(file: UploadFile = File(), current_user: str = Depends(get_current_user)):
     try:
         file_bytes = await file.read()
